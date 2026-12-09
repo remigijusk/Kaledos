@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="lt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kalėdinė muzikos eilė</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0d3326;--bg2:#124434;--card:#17513e;--ink:#fdf8ee;--mut:#b9d3c6;--red:#d3283c;--gold:#f4c34f;--line:rgba(255,255,255,.12)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(1200px 700px at 80% -10%,#1d6149 0,transparent 60%),var(--bg);color:var(--ink);font:17px/1.45 Fredoka,system-ui,sans-serif;overflow-x:hidden}
+button{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:10px 16px;min-height:44px;background:var(--card);color:var(--ink)}
+button:hover{filter:brightness(1.15)}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.red{background:var(--red)}.gold{background:var(--gold);color:#3a2600}
+.wrap{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr);gap:24px;padding:24px;max-width:1700px;margin:auto;min-height:100%}
+h1{font-size:clamp(28px,3vw,44px);margin:0 0 4px;line-height:1.05}
+.sub{color:var(--mut);margin:0 0 18px}
+.player{position:relative;aspect-ratio:16/9;background:#000;border-radius:18px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.4)}
+.player>div,.player iframe{position:absolute;inset:0;width:100%;height:100%}
+.start{position:absolute;inset:0;display:grid;place-items:center;background:rgba(5,25,18,.85);z-index:2;text-align:center;padding:20px}
+.start button{font-size:24px;padding:18px 34px}
+.now{display:flex;align-items:center;gap:14px;margin:16px 0;flex-wrap:wrap}
+.now .t{font-size:clamp(20px,2vw,30px);font-weight:600;flex:1 1 300px}
+.now .by{color:var(--gold)}
+.ctrls{display:flex;gap:8px;flex-wrap:wrap}
+.side{display:flex;flex-direction:column;gap:18px}
+.panel{background:var(--bg2);border:1px solid var(--line);border-radius:18px;padding:18px}
+.qr{display:flex;gap:16px;align-items:center}
+.qr #qr{background:#fff;padding:10px;border-radius:12px;flex:none}
+.qr b{font-size:22px;display:block;line-height:1.15;margin-bottom:6px}
+.qr small{color:var(--mut);word-break:break-all}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#999;margin-right:6px}
+.dot.on{background:#3ddc84}.dot.err{background:var(--red)}
+ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--card);border-radius:12px;padding:8px 10px}
+li .n{color:var(--gold);font-weight:700;text-align:center}
+li .tt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+li .m{color:var(--mut);font-size:14px}
+li .b{display:flex;gap:4px}li .b button{padding:6px 10px;min-height:36px;background:rgba(255,255,255,.08)}
+.empty{color:var(--mut);padding:10px 0}
+details summary{cursor:pointer;color:var(--mut)}
+textarea,input{width:100%;font:15px/1.4 ui-monospace,monospace;background:#0a281e;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px}
+label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--gold);color:#3a2600;padding:12px 20px;border-radius:14px;font-weight:600;opacity:0;transition:opacity .3s;pointer-events:none;z-index:9}
+.toast.show{opacity:1}
+.snow{position:fixed;inset:0;pointer-events:none;z-index:0}
+.wrap{position:relative;z-index:1}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.snow{display:none}}
+</style>
+</head>
+<body>
+<canvas class="snow" id="snow"></canvas>
+<div class="wrap">
+  <main>
+    <h1>Kalėdinė muzikos eilė</h1>
+    <p class="sub">Nuskenuok QR kodą ir pridėk savo dainą</p>
+    <div class="player">
+      <div id="yt"></div>
+      <div class="start" id="start"><div><p>Paspausk, kad naršyklė leistų groti garsą</p><button class="red" id="go">▶ Pradėti vakarėlį</button></div></div>
+    </div>
+    <div class="now">
+      <div class="t"><span id="nowT">Dar niekas negroja</span><div class="by" id="nowBy"></div></div>
+      <div class="ctrls">
+        <button id="pp">⏯ Pauzė</button>
+        <button id="skip" class="red">⏭ Praleisti</button>
+      </div>
+    </div>
+  </main>
+  <aside class="side">
+    <div class="panel qr">
+      <div id="qr"></div>
+      <div><b>Pridėk dainą!</b><small id="gurl"></small><div style="margin-top:8px;font-size:14px"><span class="dot" id="dot"></span><span id="st">Jungiamasi…</span></div></div>
+    </div>
+    <div class="panel">
+      <h2 style="margin:0 0 10px;font-size:22px">Eilė <span id="cnt" style="color:var(--mut);font-weight:400"></span></h2>
+      <ol id="q"></ol>
+    </div>
+    <div class="panel">
+      <details>
+        <summary>Nustatymai</summary>
+        <label for="lim">Kiek dainų vienas svečias gali turėti eilėje</label>
+        <input id="lim" type="number" min="1" max="20" value="3">
+        <label for="fb">Atsarginis grojaraštis, kai eilė tuščia (po vieną YouTube nuorodą eilutėje)</label>
+        <textarea id="fb" rows="7"></textarea>
+        <div class="ctrls" style="margin-top:10px">
+          <button id="saveFb" class="gold">Išsaugoti</button>
+          <button id="clr">Išvalyti eilę</button>
+        </div>
+      </details>
+    </div>
+  </aside>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+{
+const ROOM = 'kaledos-6496be7ff5';
+const DEF_FB = ['yXQViqx6GMY','E8gmARGvPlI','nlR0MkrRklg','LUjn3RpkcKY','N8NcQzMQN_U','1qYz7rfgLWE','itPSkYPHvSA','bjQzJAKxTrE'];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d } catch { return d } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
+
+let queue = load('kq_queue', []);          // {id,vid,title,by,gid,ts,votes:[gid],top}
+let now = load('kq_now', null);            // {vid,title,by,fallback}
+let fb = load('kq_fb', DEF_FB);
+let fbi = load('kq_fbi', 0);
+let limit = load('kq_limit', 3);
+let player = null, ready = false, started = false;
+const conns = new Map();                   // peer conn -> gid
+
+function parseVid(s) {
+  s = String(s || '').trim();
+  if (/^[\w-]{11}$/.test(s)) return s;
+  try {
+    const u = new URL(s);
+    if (u.hostname.endsWith('youtu.be')) return u.pathname.slice(1, 12);
+    if (u.searchParams.get('v')) return u.searchParams.get('v').slice(0, 11);
+    const m = u.pathname.match(/\/(shorts|embed|live)\/([\w-]{11})/);
+    if (m) return m[2];
+  } catch {}
+  return null;
+}
+function sorted() {
+  return [...queue].sort((a, b) => (b.top || 0) - (a.top || 0) || b.votes.length - a.votes.length || a.ts - b.ts);
+}
+function persist() { save('kq_queue', queue); save('kq_now', now); save('kq_fbi', fbi); }
+
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('show'), 3500); }
+
+function render() {
+  $('nowT').textContent = now ? (now.title || 'YouTube daina') : 'Dar niekas negroja';
+  $('nowBy').textContent = now ? (now.fallback ? '🎄 Atsarginis kalėdinis grojaraštis' : 'Pridėjo: ' + now.by) : '';
+  const s = sorted();
+  $('cnt').textContent = s.length ? '(' + s.length + ')' : '';
+  $('q').innerHTML = s.length ? s.map((it, i) => `<li data-id="${esc(it.id)}">
+      <span class="n">${i + 1}</span>
+      <div><div class="tt">${esc(it.title || 'YouTube daina')}</div><div class="m">${esc(it.by)} · ❤ ${it.votes.length}${it.top ? ' · 📌' : ''}</div></div>
+      <div class="b"><button data-a="top" title="Į viršų">⬆</button><button data-a="del" title="Pašalinti">✕</button></div></li>`).join('')
+    : '<div class="empty">Eilė tuščia. Groja atsarginis kalėdinis grojaraštis.</div>';
+  broadcast();
+}
+function stateFor(gid) {
+  return { t: 'state', limit, now: now && { title: now.title, by: now.by, fallback: !!now.fallback },
+    queue: sorted().map(it => ({ id: it.id, title: it.title, by: it.by, votes: it.votes.length, voted: it.votes.includes(gid), mine: it.gid === gid })) };
+}
+function broadcast() { for (const [c, gid] of conns) if (c.open) try { c.send(stateFor(gid)) } catch {} }
+
+async function fetchTitle(it) {
+  try {
+    const r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + it.vid));
+    const j = await r.json();
+    if (j && j.title) { it.title = j.title; persist(); render(); }
+  } catch {}
+}
+
+function playNext() {
+  if (!ready) return;
+  const s = sorted();
+  if (s.length) {
+    const it = s[0];
+    queue = queue.filter(x => x.id !== it.id);
+    now = { vid: it.vid, title: it.title, by: it.by, fallback: false };
+  } else {
+    if (!fb.length) { now = null; persist(); render(); return; }
+    const vid = fb[fbi % fb.length]; fbi = (fbi + 1) % fb.length;
+    now = { vid, title: '', by: '', fallback: true };
+  }
+  persist(); render();
+  player.loadVideoById(now.vid);
+}
+
+// YouTube
+window.onYouTubeIframeAPIReady = () => {
+  player = new YT.Player('yt', {
+    width: '100%', height: '100%',
+    playerVars: { autoplay: 0, rel: 0, playsinline: 1 },
+    events: {
+      onReady: () => { ready = true; },
+      onStateChange: e => {
+        if (e.data === YT.PlayerState.ENDED) playNext();
+        if (e.data === YT.PlayerState.PLAYING && now) {
+          const t = player.getVideoData && player.getVideoData().title;
+          if (t && t !== now.title) { now.title = t; persist(); render(); }
+        }
+      },
+      onError: () => { toast('Šios dainos negalima groti čia, praleidžiu'); setTimeout(playNext, 1200); }
+    }
+  });
+};
+const tag = document.createElement('script'); tag.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(tag);
+
+$('go').onclick = () => {
+  if (!ready) { toast('Grotuvas dar kraunasi, palauk sekundę'); return; }
+  started = true; $('start').style.display = 'none';
+  if (now) player.loadVideoById(now.vid); else playNext();
+};
+$('pp').onclick = () => { if (!ready) return; const s = player.getPlayerState(); s === 1 ? player.pauseVideo() : player.playVideo(); };
+$('skip').onclick = () => { if (started) playNext(); };
+$('q').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = b.closest('li').dataset.id;
+  if (b.dataset.a === 'del') queue = queue.filter(x => x.id !== id);
+  if (b.dataset.a === 'top') { const it = queue.find(x => x.id === id); if (it) it.top = Date.now(); }
+  persist(); render();
+};
+
+// Settings
+$('fb').value = fb.map(v => 'https://youtu.be/' + v).join('\n');
+$('lim').value = limit;
+$('lim').onchange = () => { limit = Math.max(1, Math.min(20, +$('lim').value || 3)); save('kq_limit', limit); broadcast(); };
+$('saveFb').onclick = () => {
+  const list = $('fb').value.split(/\s+/).map(parseVid).filter(Boolean);
+  fb = list; fbi = 0; save('kq_fb', fb); save('kq_fbi', 0); toast('Atsarginis grojaraštis išsaugotas (' + list.length + ')');
+};
+$('clr').onclick = () => { queue = []; persist(); render(); toast('Eilė išvalyta'); };
+
+// Guest link + QR
+const guestUrl = new URL('svecias.html', location.href).href;
+$('gurl').textContent = guestUrl.replace(/^https?:\/\//, '');
+try { new QRCode($('qr'), { text: guestUrl, width: 150, height: 150, correctLevel: QRCode.CorrectLevel.M }); } catch { $('qr').style.display = 'none'; }
+
+// Peer host
+function handle(c, msg) {
+  if (!msg || typeof msg !== 'object') return;
+  const gid = String(msg.gid || '').slice(0, 40);
+  if (gid) conns.set(c, gid);
+  const reply = (ok, text) => { try { c.send({ t: 'res', ok, text }) } catch {} };
+  if (msg.t === 'hello') { c.send(stateFor(gid)); return; }
+  if (msg.t === 'add') {
+    const vid = parseVid(msg.url);
+    const name = String(msg.name || 'Svečias').trim().slice(0, 30) || 'Svečias';
+    if (!vid) return reply(false, 'Neatpažinau YouTube nuorodos');
+    if (queue.some(x => x.vid === vid) || (now && !now.fallback && now.vid === vid)) return reply(false, 'Ši daina jau eilėje');
+    if (queue.filter(x => x.gid === gid).length >= limit) return reply(false, 'Tavo eilėje jau ' + limit + ' dainos. Palauk, kol jos nuskambės');
+    const it = { id: Math.random().toString(36).slice(2, 10), vid, title: '', by: name, gid, ts: Date.now(), votes: [gid] };
+    queue.push(it); persist(); render(); fetchTitle(it);
+    toast('🎶 ' + name + ' pridėjo dainą');
+    reply(true, 'Daina pridėta!');
+    if (started && (!now || (now.fallback && player.getPlayerState() !== 1))) playNext();
+    return;
+  }
+  if (msg.t === 'vote') {
+    const it = queue.find(x => x.id === msg.id); if (!it || !gid) return;
+    it.votes = it.votes.includes(gid) ? it.votes.filter(v => v !== gid) : [...it.votes, gid];
+    persist(); render();
+  }
+}
+let peer, retry = 0;
+function startPeer() {
+  peer = new Peer(ROOM);
+  peer.on('open', () => { retry = 0; $('dot').className = 'dot on'; $('st').textContent = 'Svečiai gali jungtis'; });
+  peer.on('connection', c => {
+    c.on('data', m => handle(c, m));
+    c.on('close', () => { conns.delete(c); });
+    c.on('error', () => { conns.delete(c); });
+  });
+  peer.on('disconnected', () => { $('dot').className = 'dot err'; $('st').textContent = 'Atsijungta, jungiamasi iš naujo…'; setTimeout(() => { try { peer.reconnect() } catch {} }, 2000); });
+  peer.on('error', err => {
+    $('dot').className = 'dot err';
+    if (err.type === 'unavailable-id') { $('st').textContent = 'Ar neatidarytas kitas langas? Bandau iš naujo…'; }
+    else $('st').textContent = 'Ryšio klaida, bandau iš naujo…';
+    if (['unavailable-id', 'network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) {
+      try { peer.destroy() } catch {}
+      setTimeout(startPeer, Math.min(15000, 2000 * ++retry));
+    }
+  });
+}
+if (window.Peer) startPeer(); else { $('dot').className = 'dot err'; $('st').textContent = 'Nepavyko įkelti ryšio bibliotekos'; }
+setInterval(broadcast, 15000);
+render();
+
+// Snow
+const cv = $('snow'), cx = cv.getContext('2d'); let fl = [];
+function rs() { cv.width = innerWidth; cv.height = innerHeight; fl = Array.from({ length: Math.round(innerWidth / 18) }, () => ({ x: Math.random() * cv.width, y: Math.random() * cv.height, r: Math.random() * 2.2 + .6, s: Math.random() * .6 + .25 })); }
+addEventListener('resize', rs); rs();
+(function tick() { cx.clearRect(0, 0, cv.width, cv.height); cx.fillStyle = 'rgba(255,255,255,.55)';
+  for (const f of fl) { f.y += f.s; f.x += Math.sin(f.y / 40) * .3; if (f.y > cv.height) { f.y = -5; f.x = Math.random() * cv.width; } cx.beginPath(); cx.arc(f.x, f.y, f.r, 0, 7); cx.fill(); }
+  requestAnimationFrame(tick); })();
+}
+</script>
+</body>
+</html>
