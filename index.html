@@ -96,10 +96,11 @@ label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
 <div class="toast" id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 {
-const ROOM = 'kaledos-6496be7ff5';
+const T = 'kaledos-6496be7ff5';
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const DEF_FB = ['yXQViqx6GMY','E8gmARGvPlI','nlR0MkrRklg','LUjn3RpkcKY','N8NcQzMQN_U','1qYz7rfgLWE','itPSkYPHvSA','bjQzJAKxTrE'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -112,7 +113,6 @@ let fb = load('kq_fb', DEF_FB);
 let fbi = load('kq_fbi', 0);
 let limit = load('kq_limit', 3);
 let player = null, ready = false, started = false;
-const conns = new Map();                   // peer conn -> gid
 
 function parseVid(s) {
   s = String(s || '').trim();
@@ -145,12 +145,16 @@ function render() {
     : '<div class="empty">Eilė tuščia. Groja atsarginis kalėdinis grojaraštis.</div>';
   broadcast();
 }
-function stateFor(gid) {
-  return { t: 'state', limit, now: now && { title: now.title, by: now.by, fallback: !!now.fallback },
-    queue: sorted().map(it => ({ id: it.id, title: it.title, by: it.by, votes: it.votes.length, voted: it.votes.includes(gid), mine: it.gid === gid })) };
+function state() {
+  return { t: 'state', ts: Date.now(), limit, now: now && { title: now.title, by: now.by, fallback: !!now.fallback },
+    queue: sorted().map(it => ({ id: it.id, title: it.title, by: it.by, g: it.gid, voters: it.votes })) };
 }
-function broadcast() { for (const [c, gid] of conns) if (c.open) try { c.send(stateFor(gid)) } catch {} }
-
+const clients = [];
+let bt = null;
+function broadcast() {
+  clearTimeout(bt);
+  bt = setTimeout(() => { const s = JSON.stringify(state()); for (const c of clients) if (c.connected) c.publish(T + '/state', s, { qos: 1, retain: true }); }, 150);
+}
 async function fetchTitle(it) {
   try {
     const r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + it.vid));
@@ -225,13 +229,14 @@ const guestUrl = new URL('svecias.html', location.href).href;
 $('gurl').textContent = guestUrl.replace(/^https?:\/\//, '');
 try { new QRCode($('qr'), { text: guestUrl, width: 150, height: 150, correctLevel: QRCode.CorrectLevel.M }); } catch { $('qr').style.display = 'none'; }
 
-// Peer host
-function handle(c, msg) {
+// Relay host (MQTT over secure WebSocket)
+const seen = new Set();
+function handle(msg) {
   if (!msg || typeof msg !== 'object') return;
+  if (msg.n) { if (seen.has(msg.n)) return; seen.add(msg.n); }
   const gid = String(msg.gid || '').slice(0, 40);
-  if (gid) conns.set(c, gid);
-  const reply = (ok, text) => { try { c.send({ t: 'res', ok, text }) } catch {} };
-  if (msg.t === 'hello') { c.send(stateFor(gid)); return; }
+  const reply = (ok, text) => { if (gid) for (const c of clients) if (c.connected) c.publish(T + '/res/' + gid, JSON.stringify({ t: 'res', ok, text, n: msg.n })); };
+  if (msg.t === 'hello') { broadcast(); return; }
   if (msg.t === 'add') {
     const vid = parseVid(msg.url);
     const name = String(msg.name || 'Svečias').trim().slice(0, 30) || 'Svečias';
@@ -251,27 +256,20 @@ function handle(c, msg) {
     persist(); render();
   }
 }
-let peer, retry = 0;
-function startPeer() {
-  peer = new Peer(ROOM);
-  peer.on('open', () => { retry = 0; $('dot').className = 'dot on'; $('st').textContent = 'Svečiai gali jungtis'; });
-  peer.on('connection', c => {
-    c.on('data', m => handle(c, m));
-    c.on('close', () => { conns.delete(c); });
-    c.on('error', () => { conns.delete(c); });
-  });
-  peer.on('disconnected', () => { $('dot').className = 'dot err'; $('st').textContent = 'Atsijungta, jungiamasi iš naujo…'; setTimeout(() => { try { peer.reconnect() } catch {} }, 2000); });
-  peer.on('error', err => {
-    $('dot').className = 'dot err';
-    if (err.type === 'unavailable-id') { $('st').textContent = 'Ar neatidarytas kitas langas? Bandau iš naujo…'; }
-    else $('st').textContent = 'Ryšio klaida, bandau iš naujo…';
-    if (['unavailable-id', 'network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) {
-      try { peer.destroy() } catch {}
-      setTimeout(startPeer, Math.min(15000, 2000 * ++retry));
-    }
-  });
+function netStatus() {
+  const on = clients.filter(c => c.connected).length;
+  $('dot').className = 'dot ' + (on ? 'on' : 'err');
+  $('st').textContent = on ? 'Svečiai gali jungtis' : 'Jungiamasi prie interneto…';
 }
-if (window.Peer) startPeer(); else { $('dot').className = 'dot err'; $('st').textContent = 'Nepavyko įkelti ryšio bibliotekos'; }
+if (window.mqtt) {
+  for (const url of BROKERS) {
+    const c = mqtt.connect(url, { clientId: 'kq-host-' + Math.random().toString(36).slice(2, 10), reconnectPeriod: 3000, connectTimeout: 10000 });
+    c.on('connect', () => { c.subscribe(T + '/in', { qos: 1 }); netStatus(); broadcast(); });
+    c.on('message', (top, buf) => { try { handle(JSON.parse(buf.toString())) } catch {} });
+    c.on('close', netStatus); c.on('offline', netStatus);
+    clients.push(c);
+  }
+} else { $('dot').className = 'dot err'; $('st').textContent = 'Nepavyko įkelti ryšio bibliotekos, atnaujink puslapį'; }
 setInterval(broadcast, 15000);
 render();
 

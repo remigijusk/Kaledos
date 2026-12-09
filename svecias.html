@@ -63,16 +63,17 @@ li .m{color:var(--mut);font-size:14px}
   </div>
 </div>
 
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 {
-const ROOM = 'kaledos-6496be7ff5';
+const T = 'kaledos-6496be7ff5';
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch {} } };
 let gid = ls.get('kq_gid'); if (!gid) { gid = Math.random().toString(36).slice(2) + Date.now().toString(36); ls.set('kq_gid', gid); }
 $('nm').value = ls.get('kq_name') || '';
-let conn = null, peer = null, retry = 0;
+let client = null, bi = 0, lastTs = 0, pend = null;
 
 function setSt(cls, t) { $('dot').className = 'dot ' + cls; $('st').textContent = t; }
 function msg(t, ok) { const m = $('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'bad'); }
@@ -81,6 +82,7 @@ function render(s) {
   $('nowT').textContent = s.now ? (s.now.title || 'YouTube daina') : 'Dar niekas negroja';
   $('nowBy').textContent = s.now ? (s.now.fallback ? '🎄 Atsarginis kalėdinis grojaraštis' : 'Pridėjo: ' + s.now.by) : '';
   $('lim').textContent = '(iki ' + s.limit + ' tavo dainų vienu metu)';
+  s.queue.forEach(it => { it.mine = it.g === gid; it.voted = (it.voters || []).includes(gid); it.votes = (it.voters || []).length; });
   $('q').innerHTML = s.queue.length ? s.queue.map((it, i) => `<li class="${it.mine ? 'mine' : ''}">
     <span class="n">${i + 1}</span>
     <div><div class="t">${esc(it.title || 'YouTube daina')}</div><div class="m">${esc(it.by)}${it.mine ? ' · tavo' : ''}</div></div>
@@ -88,31 +90,27 @@ function render(s) {
     : '<div class="empty">Eilė tuščia. Būk pirmas!</div>';
 }
 
+const rid = () => Math.random().toString(36).slice(2, 12);
+function send(o) { if (client && client.connected) { client.publish(T + '/in', JSON.stringify({ ...o, gid, n: rid() }), { qos: 1 }); return true; } return false; }
+function hostLive() { return Date.now() - lastTs < 60000; }
+function liveSt() {
+  if (!client || !client.connected) return setSt('err', 'Jungiamasi…');
+  setSt(hostLive() ? 'on' : 'err', hostLive() ? 'Prisijungta prie vakarėlio' : 'Muzikos kompiuteris dar neįjungtas');
+}
 function connect() {
   setSt('', 'Jungiamasi prie vakarėlio…');
-  if (!peer || peer.destroyed) {
-    peer = new Peer();
-    peer.on('open', openConn);
-    peer.on('error', e => { setSt('err', e.type === 'peer-unavailable' ? 'Muzikos kompiuteris dar neįjungtas. Bandau iš naujo…' : 'Ryšio klaida, bandau iš naujo…'); again(); });
-    peer.on('disconnected', () => { try { peer.reconnect() } catch {} });
-  } else openConn();
-}
-function openConn() {
-  conn = peer.connect(ROOM, { reliable: true });
-  conn.on('open', () => { retry = 0; setSt('on', 'Prisijungta prie vakarėlio'); conn.send({ t: 'hello', gid }); });
-  conn.on('data', d => {
+  const c = client = mqtt.connect(BROKERS[bi], { clientId: 'kq-g-' + rid(), reconnectPeriod: 3000, connectTimeout: 8000 });
+  const fail = setTimeout(() => { if (!c.connected && client === c) { c.end(true); bi = (bi + 1) % BROKERS.length; connect(); } }, 10000);
+  c.on('connect', () => { clearTimeout(fail); c.subscribe([T + '/state', T + '/res/' + gid], { qos: 1 }); send({ t: 'hello' }); liveSt(); });
+  c.on('message', (top, buf) => {
+    let d; try { d = JSON.parse(buf.toString()) } catch { return }
     if (!d || typeof d !== 'object') return;
-    if (d.t === 'state') render(d);
-    if (d.t === 'res') { msg(d.text, d.ok); $('add').disabled = false; if (d.ok) $('url').value = ''; }
+    if (d.t === 'state') { lastTs = d.ts || 0; render(d); liveSt(); }
+    if (d.t === 'res') { clearTimeout(pend); msg(d.text, d.ok); $('add').disabled = false; if (d.ok) $('url').value = ''; }
   });
-  conn.on('close', () => { setSt('err', 'Ryšys nutrūko, jungiamasi iš naujo…'); again(); });
-  conn.on('error', () => again());
+  c.on('offline', liveSt); c.on('close', liveSt);
 }
-let againT = null;
-function again() {
-  if (againT) return;
-  againT = setTimeout(() => { againT = null; if (peer && peer.destroyed) peer = null; connect(); }, Math.min(10000, 1500 * ++retry));
-}
+setInterval(liveSt, 10000);
 
 $('f').onsubmit = e => {
   e.preventDefault();
@@ -120,21 +118,21 @@ $('f').onsubmit = e => {
   if (!name) return msg('Įrašyk savo vardą', false);
   if (!url) return msg('Įklijuok YouTube nuorodą', false);
   ls.set('kq_name', name);
-  if (!conn || !conn.open) return msg('Dar neprisijungta, palauk akimirką', false);
+  if (!send({ t: 'add', name, url })) return msg('Dar neprisijungta, palauk akimirką', false);
   $('add').disabled = true; msg('Siunčiama…', true);
-  conn.send({ t: 'add', gid, name, url });
-  setTimeout(() => { $('add').disabled = false }, 5000);
+  clearTimeout(pend);
+  pend = setTimeout(() => { $('add').disabled = false; msg('Muzikos kompiuteris neatsako. Ar jis įjungtas?', false); }, 8000);
 };
 $('paste').onclick = async () => {
   try { const t = await navigator.clipboard.readText(); if (t) $('url').value = t.trim(); }
   catch { $('url').focus(); msg('Ilgai palaikyk laukelį ir pasirink „Įklijuoti“', false); }
 };
 $('q').onclick = e => {
-  const b = e.target.closest('button.v'); if (!b || !conn || !conn.open) return;
-  conn.send({ t: 'vote', gid, id: b.dataset.id });
+  const b = e.target.closest('button.v'); if (!b) return;
+  send({ t: 'vote', id: b.dataset.id });
 };
-document.addEventListener('visibilitychange', () => { if (!document.hidden && (!conn || !conn.open)) { retry = 0; connect(); } });
-if (window.Peer) connect(); else setSt('err', 'Nepavyko įkelti puslapio, atnaujink jį');
+document.addEventListener('visibilitychange', () => { if (!document.hidden && client && !client.connected) client.reconnect(); });
+if (window.mqtt) connect(); else setSt('err', 'Nepavyko įkelti puslapio, atnaujink jį');
 }
 </script>
 </body>
