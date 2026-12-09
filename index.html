@@ -34,12 +34,15 @@ h1{font-size:clamp(28px,3vw,44px);margin:0 0 4px;line-height:1.05}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#999;margin-right:6px}
 .dot.on{background:#3ddc84}.dot.err{background:var(--red)}
 ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
-li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--card);border-radius:12px;padding:8px 10px}
+li{display:grid;grid-template-columns:24px 72px minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--card);border-radius:12px;padding:8px 10px}
 li .n{color:var(--gold);font-weight:700;text-align:center}
 li .tt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
 li .m{color:var(--mut);font-size:14px}
 li .b{display:flex;gap:4px}li .b button{padding:6px 10px;min-height:36px;background:rgba(255,255,255,.08)}
 .empty{color:var(--mut);padding:10px 0}
+.th{width:72px;aspect-ratio:16/9;border-radius:6px;object-fit:cover;background:#000;display:block}
+.hadd{display:flex;gap:8px;margin-bottom:12px}.hadd input{flex:1}
+#probeBox{position:fixed;left:-9999px;top:0;width:200px;height:120px;overflow:hidden}
 details summary{cursor:pointer;color:var(--mut)}
 textarea,input{width:100%;font:15px/1.4 ui-monospace,monospace;background:#0a281e;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px}
 label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
@@ -76,6 +79,7 @@ label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
     </div>
     <div class="panel">
       <h2 style="margin:0 0 10px;font-size:22px">Eilė <span id="cnt" style="color:var(--mut);font-weight:400"></span></h2>
+      <form class="hadd" id="haddF"><input id="hadd" placeholder="Daina ar grojaraštis (nuoroda)" aria-label="YouTube daina ar grojaraštis"><button class="gold" id="haddB">Pridėti</button></form>
       <ol id="q"></ol>
     </div>
     <div class="panel">
@@ -83,7 +87,7 @@ label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
         <summary>Nustatymai</summary>
         <label for="lim">Kiek dainų vienas svečias gali turėti eilėje</label>
         <input id="lim" type="number" min="1" max="20" value="3">
-        <label for="fb">Atsarginis grojaraštis, kai eilė tuščia (po vieną YouTube nuorodą eilutėje)</label>
+        <label for="fb">Atsarginis grojaraštis, kai eilė tuščia (YouTube dainų arba grojaraščių nuorodos, po vieną eilutėje)</label>
         <textarea id="fb" rows="7"></textarea>
         <div class="ctrls" style="margin-top:10px">
           <button id="saveFb" class="gold">Išsaugoti</button>
@@ -94,6 +98,7 @@ label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
   </aside>
 </div>
 <div class="toast" id="toast"></div>
+<div id="probeBox"><div id="probe"></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
@@ -126,6 +131,11 @@ function parseVid(s) {
   } catch {}
   return null;
 }
+function parseList(s) {
+  try { const l = new URL(String(s || '').trim()).searchParams.get('list'); return l && /^[\w-]{10,64}$/.test(l) ? l : null; } catch { return null; }
+}
+const okVid = v => /^[\w-]{11}$/.test(v || '');
+const thumb = v => okVid(v) ? `<img class="th" loading="lazy" alt="" src="https://i.ytimg.com/vi/${v}/mqdefault.jpg">` : '<span class="th"></span>';
 function sorted() {
   return [...queue].sort((a, b) => (b.top || 0) - (a.top || 0) || b.votes.length - a.votes.length || a.ts - b.ts);
 }
@@ -139,15 +149,15 @@ function render() {
   const s = sorted();
   $('cnt').textContent = s.length ? '(' + s.length + ')' : '';
   $('q').innerHTML = s.length ? s.map((it, i) => `<li data-id="${esc(it.id)}">
-      <span class="n">${i + 1}</span>
+      <span class="n">${i + 1}</span>${thumb(it.vid)}
       <div><div class="tt">${esc(it.title || 'YouTube daina')}</div><div class="m">${esc(it.by)} · ❤ ${it.votes.length}${it.top ? ' · 📌' : ''}</div></div>
       <div class="b"><button data-a="top" title="Į viršų">⬆</button><button data-a="del" title="Pašalinti">✕</button></div></li>`).join('')
     : '<div class="empty">Eilė tuščia. Groja atsarginis kalėdinis grojaraštis.</div>';
   broadcast();
 }
 function state() {
-  return { t: 'state', ts: Date.now(), limit, now: now && { title: now.title, by: now.by, fallback: !!now.fallback },
-    queue: sorted().map(it => ({ id: it.id, title: it.title, by: it.by, g: it.gid, voters: it.votes })) };
+  return { t: 'state', ts: Date.now(), limit, now: now && { vid: now.vid, title: now.title, by: now.by, fallback: !!now.fallback },
+    queue: sorted().map(it => ({ id: it.id, vid: it.vid, title: it.title, by: it.by, g: it.gid, voters: it.votes })) };
 }
 const clients = [];
 let bt = null;
@@ -155,12 +165,63 @@ function broadcast() {
   clearTimeout(bt);
   bt = setTimeout(() => { const s = JSON.stringify(state()); for (const c of clients) if (c.connected) c.publish(T + '/state', s, { qos: 1, retain: true }); }, 150);
 }
+// Hidden "probe" player: reads song titles and expands playlists
+let probe = null, probeCb = null, probeOk;
+const probeReady = new Promise(r => probeOk = r);
+let chain = Promise.resolve();
+function probeTask(fn) { const p = chain.then(() => probeReady).then(fn); chain = p.catch(() => {}); return p; }
+function probeTitle(vid) {
+  return probeTask(() => new Promise(res => {
+    let done = false;
+    const get = () => { const d = probe.getVideoData && probe.getVideoData(); return d && d.video_id === vid ? d.title || '' : ''; };
+    const fin = t => { if (done) return; done = true; probeCb = null; clearTimeout(to); res(t); };
+    const to = setTimeout(() => fin(get()), 6000);
+    probeCb = st => { if (st === 5) setTimeout(() => { const t = get(); if (t) fin(t); }, 300); };
+    probe.cueVideoById(vid);
+  }));
+}
+function probeList(list) {
+  return probeTask(() => new Promise(res => {
+    const before = JSON.stringify(probe.getPlaylist && probe.getPlaylist());
+    probe.cuePlaylist({ list, listType: 'playlist' });
+    let n = 0;
+    const iv = setInterval(() => {
+      const p = probe.getPlaylist && probe.getPlaylist();
+      if (p && p.length && (JSON.stringify(p) !== before || n > 12)) { clearInterval(iv); res(p.filter(okVid)); }
+      else if (++n > 48) { clearInterval(iv); res([]); }
+    }, 250);
+  }));
+}
 async function fetchTitle(it) {
+  if (it.title) return;
   try {
     const r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + it.vid));
     const j = await r.json();
-    if (j && j.title) { it.title = j.title; persist(); render(); }
+    if (j && j.title) { it.title = j.title; persist(); render(); return; }
   } catch {}
+  const t = await probeTitle(it.vid).catch(() => '');
+  if (t) { it.title = t; persist(); render(); }
+}
+async function fetchTitles(items) { for (const it of items) await fetchTitle(it); }
+async function resolveVids(url) {
+  const v = parseVid(url);
+  if (v) return [v];
+  const list = parseList(url);
+  return list ? await probeList(list).catch(() => []) : [];
+}
+function addVids(vids, name, gid, max) {
+  const added = [];
+  for (const vid of vids) {
+    if (added.length >= max) break;
+    if (queue.some(x => x.vid === vid) || (now && !now.fallback && now.vid === vid)) continue;
+    const it = { id: Math.random().toString(36).slice(2, 10), vid, title: '', by: name, gid, ts: Date.now() + added.length, votes: gid === 'dj' ? [] : [gid] };
+    queue.push(it); added.push(it);
+  }
+  if (added.length) {
+    persist(); render(); fetchTitles(added);
+    if (started && (!now || (now.fallback && player.getPlayerState() !== 1))) playNext();
+  }
+  return added.length;
 }
 
 function playNext() {
@@ -196,6 +257,8 @@ window.onYouTubeIframeAPIReady = () => {
       onError: () => { toast('Šios dainos negalima groti čia, praleidžiu'); setTimeout(playNext, 1200); }
     }
   });
+  probe = new YT.Player('probe', { width: 200, height: 120, playerVars: { autoplay: 0, mute: 1 },
+    events: { onReady: () => { probeOk(); fetchTitles(queue.filter(x => !x.title)); }, onStateChange: e => probeCb && probeCb(e.data) } });
 };
 const tag = document.createElement('script'); tag.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(tag);
 
@@ -218,9 +281,26 @@ $('q').onclick = e => {
 $('fb').value = fb.map(v => 'https://youtu.be/' + v).join('\n');
 $('lim').value = limit;
 $('lim').onchange = () => { limit = Math.max(1, Math.min(20, +$('lim').value || 3)); save('kq_limit', limit); broadcast(); };
-$('saveFb').onclick = () => {
-  const list = $('fb').value.split(/\s+/).map(parseVid).filter(Boolean);
-  fb = list; fbi = 0; save('kq_fb', fb); save('kq_fbi', 0); toast('Atsarginis grojaraštis išsaugotas (' + list.length + ')');
+$('saveFb').onclick = async () => {
+  $('saveFb').disabled = true; toast('Skaitomas grojaraštis…');
+  const list = [];
+  for (const line of $('fb').value.split(/\s+/).filter(Boolean)) for (const v of await resolveVids(line)) if (!list.includes(v)) list.push(v);
+  $('saveFb').disabled = false;
+  if (!list.length) return toast('Neradau nė vienos dainos');
+  fb = list; fbi = 0; save('kq_fb', fb); save('kq_fbi', 0);
+  $('fb').value = fb.map(v => 'https://youtu.be/' + v).join('\n');
+  toast('Atsarginis grojaraštis išsaugotas (' + list.length + ' dainų)');
+};
+$('haddF').onsubmit = async e => {
+  e.preventDefault();
+  const url = $('hadd').value.trim(); if (!url) return;
+  $('haddB').disabled = true;
+  const vids = await resolveVids(url);
+  $('haddB').disabled = false;
+  if (!vids.length) return toast('Neatpažinau YouTube nuorodos ar grojaraščio');
+  const n = addVids(vids, 'DJ', 'dj', 500);
+  $('hadd').value = '';
+  toast(n ? 'Pridėta dainų: ' + n : 'Visos šios dainos jau eilėje');
 };
 $('clr').onclick = () => { queue = []; persist(); render(); toast('Eilė išvalyta'); };
 
@@ -238,16 +318,17 @@ function handle(msg) {
   const reply = (ok, text) => { if (gid) for (const c of clients) if (c.connected) c.publish(T + '/res/' + gid, JSON.stringify({ t: 'res', ok, text, n: msg.n })); };
   if (msg.t === 'hello') { broadcast(); return; }
   if (msg.t === 'add') {
-    const vid = parseVid(msg.url);
     const name = String(msg.name || 'Svečias').trim().slice(0, 30) || 'Svečias';
-    if (!vid) return reply(false, 'Neatpažinau YouTube nuorodos');
-    if (queue.some(x => x.vid === vid) || (now && !now.fallback && now.vid === vid)) return reply(false, 'Ši daina jau eilėje');
-    if (queue.filter(x => x.gid === gid).length >= limit) return reply(false, 'Tavo eilėje jau ' + limit + ' dainos. Palauk, kol jos nuskambės');
-    const it = { id: Math.random().toString(36).slice(2, 10), vid, title: '', by: name, gid, ts: Date.now(), votes: [gid] };
-    queue.push(it); persist(); render(); fetchTitle(it);
-    toast('🎶 ' + name + ' pridėjo dainą');
-    reply(true, 'Daina pridėta!');
-    if (started && (!now || (now.fallback && player.getPlayerState() !== 1))) playNext();
+    const room = limit - queue.filter(x => x.gid === gid).length;
+    if (!gid) return;
+    if (room <= 0) return reply(false, 'Tavo eilėje jau ' + limit + ' dainos. Palauk, kol jos nuskambės');
+    resolveVids(msg.url).then(vids => {
+      if (!vids.length) return reply(false, 'Neatpažinau YouTube nuorodos');
+      const n = addVids(vids, name, gid, room);
+      if (!n) return reply(false, vids.length > 1 ? 'Visos šio grojaraščio dainos jau eilėje' : 'Ši daina jau eilėje');
+      toast('🎶 ' + name + (n > 1 ? ' pridėjo ' + n + ' dainas' : ' pridėjo dainą'));
+      reply(true, vids.length > 1 ? 'Iš grojaraščio pridėta dainų: ' + n + (n < vids.length ? ' (tiek leidžia tavo limitas)' : '') : 'Daina pridėta!');
+    });
     return;
   }
   if (msg.t === 'vote') {
