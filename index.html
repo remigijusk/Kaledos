@@ -19,6 +19,8 @@ h1{font-size:clamp(28px,3vw,44px);margin:0 0 4px;line-height:1.05}
 .sub{color:var(--mut);margin:0 0 18px}
 .player{position:relative;aspect-ratio:16/9;background:#000;border-radius:18px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.4)}
 .player>div,.player iframe{position:absolute;inset:0;width:100%;height:100%}
+.deck{transition:opacity 1.2s ease}.deck.off{opacity:0;pointer-events:none}
+.fadebar{height:4px;background:rgba(255,255,255,.1);border-radius:4px;overflow:hidden;margin-top:10px}.fadebar i{display:block;height:100%;width:0;background:var(--gold)}
 .start{position:absolute;inset:0;display:grid;place-items:center;background:rgba(5,25,18,.85);z-index:2;text-align:center;padding:20px}
 .start button{font-size:24px;padding:18px 34px}
 .now{display:flex;align-items:center;gap:14px;margin:16px 0;flex-wrap:wrap}
@@ -61,14 +63,16 @@ label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
     <h1>Kalėdinė muzikos eilė</h1>
     <p class="sub">Nuskenuok QR kodą ir pridėk savo dainą</p>
     <div class="player">
-      <div id="yt"></div>
+      <div class="deck" id="deckA"><div id="ytA"></div></div><div class="deck off" id="deckB"><div id="ytB"></div></div>
       <div class="start" id="start"><div><p>Paspausk, kad naršyklė leistų groti garsą</p><button class="red" id="go">▶ Pradėti vakarėlį</button></div></div>
     </div>
+    <div class="fadebar" aria-hidden="true"><i id="fbar"></i></div>
     <div class="now">
       <div class="t"><span id="nowT">Dar niekas negroja</span><div class="by" id="nowBy"></div></div>
       <div class="ctrls">
         <button id="pp">⏯ Pauzė</button>
-        <button id="skip" class="red">⏭ Praleisti</button>
+        <button id="mix" class="gold">🎚 Kita daina (sujungti)</button>
+        <button id="skip" class="red">⏭ Praleisti iš karto</button>
       </div>
     </div>
   </main>
@@ -87,6 +91,8 @@ label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
         <summary>Nustatymai</summary>
         <label for="lim">Kiek dainų vienas svečias gali turėti eilėje</label>
         <input id="lim" type="number" min="1" max="20" value="3">
+        <label for="fade">DJ perėjimo trukmė sekundėmis (0 = be sujungimo)</label>
+        <input id="fade" type="number" min="0" max="20" value="8">
         <label for="fb">Atsarginis grojaraštis, kai eilė tuščia (YouTube dainų arba grojaraščių nuorodos, po vieną eilutėje)</label>
         <textarea id="fb" rows="7"></textarea>
         <div class="ctrls" style="margin-top:10px">
@@ -118,6 +124,7 @@ let fb = load('kq_fb', DEF_FB);
 let fbi = load('kq_fbi', 0);
 let limit = load('kq_limit', 3);
 let player = null, ready = false, started = false;
+const P = [null, null]; let cur = 0, nReady = 0, fadeSec = load('kq_fade', 8), fadeIv = null, fadeStart = 0, fading = false;
 
 function parseVid(s) {
   s = String(s || '').trim();
@@ -219,44 +226,89 @@ function addVids(vids, name, gid, max) {
   }
   if (added.length) {
     persist(); render(); fetchTitles(added);
-    if (started && (!now || (now.fallback && player.getPlayerState() !== 1))) playNext();
+    if (started && (!now || (now.fallback && P[cur].getPlayerState() !== 1))) playNext();
   }
   return added.length;
 }
 
-function playNext() {
-  if (!ready) return;
+function pickNext() {
   const s = sorted();
   if (s.length) {
     const it = s[0];
     queue = queue.filter(x => x.id !== it.id);
-    now = { vid: it.vid, title: it.title, by: it.by, fallback: false };
-  } else {
-    if (!fb.length) { now = null; persist(); render(); return; }
-    const vid = fb[fbi % fb.length]; fbi = (fbi + 1) % fb.length;
-    now = { vid, title: '', by: '', fallback: true };
+    return { vid: it.vid, title: it.title, by: it.by, fallback: false };
   }
-  persist(); render();
-  player.loadVideoById(now.vid);
+  if (!fb.length) return null;
+  const vid = fb[fbi % fb.length]; fbi = (fbi + 1) % fb.length;
+  return { vid, title: '', by: '', fallback: true };
 }
+function show(i) { $('deckA').classList.toggle('off', i !== 0); $('deckB').classList.toggle('off', i !== 1); }
+function stopFade() {
+  if (fadeIv) { clearInterval(fadeIv); fadeIv = null; }
+  fading = false; $('fbar').style.width = '0';
+  const other = P[1 - cur];
+  try { other.stopVideo(); other.setVolume(100); } catch {}
+  try { P[cur].setVolume(100); } catch {}
+}
+// cross = true: DJ-style crossfade from the current song into the next one
+function playNext(cross) {
+  if (!ready) return;
+  const nx = pickNext();
+  if (!nx) { now = null; persist(); render(); return; }
+  stopFade();
+  now = nx; persist(); render();
+  const from = P[cur], ti = 1 - cur, to = P[ti];
+  const live = from.getPlayerState() === 1;
+  cur = ti; player = to; show(ti);
+  if (!cross || fadeSec <= 0 || !live) {
+    try { from.stopVideo(); } catch {}
+    to.setVolume(100); to.loadVideoById(nx.vid);
+    return;
+  }
+  fading = true;
+  to.setVolume(0); to.loadVideoById(nx.vid);
+  const t0 = Date.now(), dur = fadeSec * 1000;
+  fadeStart = 0;
+  fadeIv = setInterval(() => {
+    // wait for the next song to really start before counting
+    if (!fadeStart) { if (to.getPlayerState() !== 1 && Date.now() - t0 < 5000) return; fadeStart = Date.now(); }
+    const k = Math.min(1, (Date.now() - fadeStart) / dur);
+    to.setVolume(Math.round(100 * k));
+    from.setVolume(Math.round(100 * (1 - k)));
+    $('fbar').style.width = (k * 100) + '%';
+    if (k >= 1) stopFade();
+  }, 100);
+}
+// Auto-mix: start the crossfade when the song is about to end
+setInterval(() => {
+  if (!started || fading || fadeSec <= 0 || !P[cur] || !P[cur].getDuration) return;
+  const p = P[cur];
+  if (p.getPlayerState() !== 1) return;
+  const d = p.getDuration(), t = p.getCurrentTime();
+  if (d > fadeSec * 3 && d - t <= fadeSec + 0.5) playNext(true);
+}, 500);
 
 // YouTube
-window.onYouTubeIframeAPIReady = () => {
-  player = new YT.Player('yt', {
+function mkPlayer(i) {
+  P[i] = new YT.Player(i ? 'ytB' : 'ytA', {
     width: '100%', height: '100%',
     playerVars: { autoplay: 0, rel: 0, playsinline: 1 },
     events: {
-      onReady: () => { ready = true; },
+      onReady: () => { if (++nReady === 2) { ready = true; player = P[cur]; } },
       onStateChange: e => {
-        if (e.data === YT.PlayerState.ENDED) playNext();
+        if (i !== cur) return;
+        if (e.data === YT.PlayerState.ENDED) playNext(false);
         if (e.data === YT.PlayerState.PLAYING && now) {
-          const t = player.getVideoData && player.getVideoData().title;
+          const t = P[i].getVideoData && P[i].getVideoData().title;
           if (t && t !== now.title) { now.title = t; persist(); render(); }
         }
       },
-      onError: () => { toast('Šios dainos negalima groti čia, praleidžiu'); setTimeout(playNext, 1200); }
+      onError: () => { if (i !== cur) return; toast('Šios dainos negalima groti čia, praleidžiu'); setTimeout(() => playNext(false), 1200); }
     }
   });
+}
+window.onYouTubeIframeAPIReady = () => {
+  mkPlayer(0); mkPlayer(1);
   probe = new YT.Player('probe', { width: 200, height: 120, playerVars: { autoplay: 0, mute: 1 },
     events: { onReady: () => { probeOk(); fetchTitles(queue.filter(x => !x.title)); }, onStateChange: e => probeCb && probeCb(e.data) } });
 };
@@ -265,10 +317,14 @@ const tag = document.createElement('script'); tag.src = 'https://www.youtube.com
 $('go').onclick = () => {
   if (!ready) { toast('Grotuvas dar kraunasi, palauk sekundę'); return; }
   started = true; $('start').style.display = 'none';
-  if (now) player.loadVideoById(now.vid); else playNext();
+  if (now) P[cur].loadVideoById(now.vid); else playNext(false);
 };
-$('pp').onclick = () => { if (!ready) return; const s = player.getPlayerState(); s === 1 ? player.pauseVideo() : player.playVideo(); };
-$('skip').onclick = () => { if (started) playNext(); };
+$('pp').onclick = () => {
+  if (!ready) return;
+  if (P[cur].getPlayerState() === 1) { stopFade(); P[cur].pauseVideo(); } else P[cur].playVideo();
+};
+$('mix').onclick = () => { if (started) playNext(true); };
+$('skip').onclick = () => { if (started) playNext(false); };
 $('q').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const id = b.closest('li').dataset.id;
@@ -280,6 +336,8 @@ $('q').onclick = e => {
 // Settings
 $('fb').value = fb.map(v => 'https://youtu.be/' + v).join('\n');
 $('lim').value = limit;
+$('fade').value = fadeSec;
+$('fade').onchange = () => { fadeSec = Math.max(0, Math.min(20, Math.round(+$('fade').value) || 0)); $('fade').value = fadeSec; save('kq_fade', fadeSec); };
 $('lim').onchange = () => { limit = Math.max(1, Math.min(20, +$('lim').value || 3)); save('kq_limit', limit); broadcast(); };
 $('saveFb').onclick = async () => {
   $('saveFb').disabled = true; toast('Skaitomas grojaraštis…');
