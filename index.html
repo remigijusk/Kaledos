@@ -42,6 +42,19 @@ li .tt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500
 li .m{color:var(--mut);font-size:14px}
 li .b{display:flex;gap:4px}li .b button{padding:6px 10px;min-height:36px;background:rgba(255,255,255,.08)}
 .empty{color:var(--mut);padding:10px 0}
+.deckpanel{margin-top:6px}
+.cue{display:flex;gap:12px;align-items:center;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:14px}
+.cue .th{width:96px}.cue small{color:var(--gold);display:block;font-size:14px}.cue b{font-weight:500}
+.mixer{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
+.mixer label{margin:0;display:flex;align-items:center;gap:8px;color:var(--mut)}.mixer input[type=range]{width:160px;padding:0;accent-color:var(--gold)}
+.sform{display:flex;gap:8px}.sform input{flex:1;font:17px Fredoka,system-ui,sans-serif;min-height:48px}
+.res{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-top:12px}
+.r{background:var(--card);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.r img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#000}
+.r .rt{padding:8px 10px 2px;font-weight:500;font-size:15px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.r .rc{padding:0 10px;color:var(--mut);font-size:13px}
+.r .rb{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;padding:8px}.r .rb button{padding:6px 4px;min-height:38px;font-size:14px}
+.snote{color:var(--mut);font-size:14px;margin-top:8px}
 .th{width:72px;aspect-ratio:16/9;border-radius:6px;object-fit:cover;background:#000;display:block}
 .hadd{display:flex;gap:8px;margin-bottom:12px}.hadd input{flex:1}
 #probeBox{position:fixed;left:-9999px;top:0;width:200px;height:120px;overflow:hidden}
@@ -75,6 +88,18 @@ label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
         <button id="skip" class="red">⏭ Praleisti iš karto</button>
       </div>
     </div>
+    <div class="cue" id="cue"></div>
+    <div class="mixer">
+      <label>🔊 Garsas <input type="range" id="vol" min="0" max="100" step="1"></label>
+      <button id="horn">📯 Sirena</button>
+      <button id="bells">🔔 Varpeliai</button>
+      <button id="hoho">🎅 Ho ho ho</button>
+    </div>
+    <div class="panel deckpanel">
+      <form class="sform" id="sF"><input id="sQ" placeholder="Ieškoti YouTube…" aria-label="Ieškoti YouTube" autocomplete="off"><button class="gold" id="sB">🔎 Ieškoti</button></form>
+      <div class="res" id="res"></div>
+      <div class="snote" id="snote">▶ Dabar: sujungia ir groja iškart · ⏭ Kita: groja po šios dainos · ＋ Eilė: į eilės galą.</div>
+    </div>
   </main>
   <aside class="side">
     <div class="panel qr">
@@ -93,6 +118,8 @@ label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
         <input id="lim" type="number" min="1" max="20" value="3">
         <label for="fade">DJ perėjimo trukmė sekundėmis (0 = be sujungimo)</label>
         <input id="fade" type="number" min="0" max="20" value="8">
+        <label for="ytkey">YouTube API raktas paieškai (neprivaloma, bet patikimiausia)</label>
+        <input id="ytkey" placeholder="AIza…" autocomplete="off">
         <label for="fb">Atsarginis grojaraštis, kai eilė tuščia (YouTube dainų arba grojaraščių nuorodos, po vieną eilutėje)</label>
         <textarea id="fb" rows="7"></textarea>
         <div class="ctrls" style="margin-top:10px">
@@ -124,7 +151,7 @@ let fb = load('kq_fb', DEF_FB);
 let fbi = load('kq_fbi', 0);
 let limit = load('kq_limit', 3);
 let player = null, ready = false, started = false;
-const P = [null, null]; let cur = 0, nReady = 0, fadeSec = load('kq_fade', 8), fadeIv = null, fadeStart = 0, fading = false;
+const P = [null, null]; let cur = 0, nReady = 0, fadeSec = load('kq_fade', 8), fadeIv = null, fadeStart = 0, fading = false, vol = load('kq_vol', 100);
 
 function parseVid(s) {
   s = String(s || '').trim();
@@ -154,6 +181,9 @@ function render() {
   $('nowT').textContent = now ? (now.title || 'YouTube daina') : 'Dar niekas negroja';
   $('nowBy').textContent = now ? (now.fallback ? '🎄 Atsarginis kalėdinis grojaraštis' : 'Pridėjo: ' + now.by) : '';
   const s = sorted();
+  const nx = s[0];
+  $('cue').innerHTML = nx ? `${thumb(nx.vid)}<div><small>Toliau groja</small><b>${esc(nx.title || 'YouTube daina')}</b><div class="m" style="color:var(--mut);font-size:14px">${esc(nx.by)}</div></div>`
+    : `<span class="th"></span><div><small>Toliau groja</small><b>Atsarginis kalėdinis grojaraštis</b></div>`;
   $('cnt').textContent = s.length ? '(' + s.length + ')' : '';
   $('q').innerHTML = s.length ? s.map((it, i) => `<li data-id="${esc(it.id)}">
       <span class="n">${i + 1}</span>${thumb(it.vid)}
@@ -247,8 +277,8 @@ function stopFade() {
   if (fadeIv) { clearInterval(fadeIv); fadeIv = null; }
   fading = false; $('fbar').style.width = '0';
   const other = P[1 - cur];
-  try { other.stopVideo(); other.setVolume(100); } catch {}
-  try { P[cur].setVolume(100); } catch {}
+  try { other.stopVideo(); other.setVolume(vol); } catch {}
+  try { P[cur].setVolume(vol); } catch {}
 }
 // cross = true: DJ-style crossfade from the current song into the next one
 function playNext(cross) {
@@ -262,7 +292,7 @@ function playNext(cross) {
   cur = ti; player = to; show(ti);
   if (!cross || fadeSec <= 0 || !live) {
     try { from.stopVideo(); } catch {}
-    to.setVolume(100); to.loadVideoById(nx.vid);
+    to.setVolume(vol); to.loadVideoById(nx.vid);
     return;
   }
   fading = true;
@@ -273,8 +303,8 @@ function playNext(cross) {
     // wait for the next song to really start before counting
     if (!fadeStart) { if (to.getPlayerState() !== 1 && Date.now() - t0 < 5000) return; fadeStart = Date.now(); }
     const k = Math.min(1, (Date.now() - fadeStart) / dur);
-    to.setVolume(Math.round(100 * k));
-    from.setVolume(Math.round(100 * (1 - k)));
+    to.setVolume(Math.round(vol * k));
+    from.setVolume(Math.round(vol * (1 - k)));
     $('fbar').style.width = (k * 100) + '%';
     if (k >= 1) stopFade();
   }, 100);
@@ -294,7 +324,7 @@ function mkPlayer(i) {
     width: '100%', height: '100%',
     playerVars: { autoplay: 0, rel: 0, playsinline: 1 },
     events: {
-      onReady: () => { if (++nReady === 2) { ready = true; player = P[cur]; } },
+      onReady: () => { try { P[i].setVolume(vol); } catch {} if (++nReady === 2) { ready = true; player = P[cur]; } },
       onStateChange: e => {
         if (i !== cur) return;
         if (e.data === YT.PlayerState.ENDED) playNext(false);
@@ -333,7 +363,103 @@ $('q').onclick = e => {
   persist(); render();
 };
 
+// DJ: search + deck actions
+const INV_FALLBACK = ['https://inv.nadeko.net', 'https://invidious.nerdvpn.de', 'https://yewtu.be', 'https://invidious.f5.si'];
+let invList = null, invGood = null;
+const unent = t => new DOMParser().parseFromString(String(t || ''), 'text/html').documentElement.textContent;
+function tfetch(url, ms = 6000) { const c = new AbortController(); const h = setTimeout(() => c.abort(), ms); return fetch(url, { signal: c.signal }).finally(() => clearTimeout(h)); }
+async function invInstances() {
+  if (invList) return invList;
+  let l = [];
+  try {
+    const j = await (await tfetch('https://api.invidious.io/instances.json?sort_by=health', 5000)).json();
+    l = j.filter(x => x[1] && x[1].api && x[1].cors && x[1].type === 'https').map(x => x[1].uri.replace(/\/$/, ''));
+  } catch {}
+  return invList = [...new Set([...l.slice(0, 8), ...INV_FALLBACK])];
+}
+async function ytSearch(q) {
+  const key = load('kq_ytkey', '');
+  if (key) {
+    const r = await tfetch('https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=15&q=' + encodeURIComponent(q) + '&key=' + encodeURIComponent(key));
+    const j = await r.json();
+    if (j.error) throw new Error('API: ' + (j.error.message || 'klaida'));
+    return j.items.map(x => ({ vid: x.id.videoId, title: unent(x.snippet.title), ch: unent(x.snippet.channelTitle) })).filter(x => okVid(x.vid));
+  }
+  const list = await invInstances();
+  for (const inst of invGood ? [invGood, ...list] : list) {
+    try {
+      const j = await (await tfetch(inst + '/api/v1/search?type=video&q=' + encodeURIComponent(q))).json();
+      if (!Array.isArray(j)) continue;
+      invGood = inst;
+      return j.filter(x => x.type === 'video' && okVid(x.videoId)).slice(0, 15).map(x => ({ vid: x.videoId, title: x.title, ch: x.author }));
+    } catch {}
+  }
+  try {
+    const j = await (await tfetch('https://pipedapi.kavin.rocks/search?filter=videos&q=' + encodeURIComponent(q))).json();
+    const items = (j.items || []).map(x => ({ vid: (String(x.url).match(/v=([\w-]{11})/) || [])[1], title: x.title, ch: x.uploaderName })).filter(x => okVid(x.vid));
+    if (items.length) return items.slice(0, 15);
+  } catch {}
+  throw new Error('nokey');
+}
+let results = [];
+$('sF').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('sQ').value.trim(); if (!q) return;
+  const v = parseVid(q), l = parseList(q);
+  if (v || l) { const vids = await resolveVids(q); results = vids.map(vid => ({ vid, title: '', ch: '' })); drawRes(); return; }
+  $('sB').disabled = true; $('snote').textContent = 'Ieškoma…';
+  try { results = await ytSearch(q); drawRes(); $('snote').textContent = results.length ? '▶ Dabar: sujungia ir groja iškart · ⏭ Kita: groja po šios dainos · ＋ Eilė: į eilės galą.' : 'Nieko nerasta.'; }
+  catch (err) {
+    results = []; drawRes();
+    $('snote').textContent = err.message === 'nokey'
+      ? 'Paieška be rakto šiuo metu nepasiekiama. Įvesk YouTube API raktą nustatymuose arba įklijuok dainos nuorodą į šį laukelį.'
+      : 'Paieškos klaida: ' + err.message;
+  }
+  $('sB').disabled = false;
+};
+function drawRes() {
+  $('res').innerHTML = results.map((r, i) => `<div class="r" data-i="${i}"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${r.vid}/mqdefault.jpg">
+    <div class="rt">${esc(r.title || 'YouTube daina')}</div><div class="rc">${esc(r.ch)}</div>
+    <div class="rb"><button data-a="now" class="red">▶ Dabar</button><button data-a="next" class="gold">⏭ Kita</button><button data-a="q">＋ Eilė</button></div></div>`).join('');
+}
+function djItem(r) {
+  let it = queue.find(x => x.vid === r.vid);
+  if (!it) {
+    it = { id: Math.random().toString(36).slice(2, 10), vid: r.vid, title: r.title || '', by: 'DJ', gid: 'dj', ts: Date.now(), votes: [] };
+    queue.push(it); fetchTitle(it);
+  }
+  return it;
+}
+$('res').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const r = results[+b.closest('.r').dataset.i]; if (!r) return;
+  if (now && now.vid === r.vid && b.dataset.a !== 'q') return toast('Ši daina jau groja');
+  const it = djItem(r);
+  if (b.dataset.a === 'q') { persist(); render(); return toast('Pridėta į eilę'); }
+  it.top = Date.now(); persist(); render();
+  if (b.dataset.a === 'next') return toast('⏭ Kita daina: ' + (it.title || 'pasirinkta'));
+  if (!started) return toast('Pirma spausk „Pradėti vakarėlį“');
+  playNext(true);
+};
+
+// Mixer
+$('vol').value = vol;
+$('vol').oninput = () => { vol = +$('vol').value; save('kq_vol', vol); if (!fading && P[cur]) try { P[cur].setVolume(vol); } catch {} };
+let ac = null;
+function actx() { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); return ac; }
+function tone(freqs, type, st, len, peak, glide = 1) {
+  const a = actx(), g = a.createGain();
+  g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(peak, st + 0.02); g.gain.setValueAtTime(peak, st + len * 0.7); g.gain.exponentialRampToValueAtTime(0.001, st + len);
+  g.connect(a.destination);
+  for (const f of freqs) { const o = a.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, st); o.frequency.linearRampToValueAtTime(f * glide, st + len); o.connect(g); o.start(st); o.stop(st + len + 0.05); }
+}
+$('horn').onclick = () => { const t = actx().currentTime; [0, 0.25, 0.5, 0.75].forEach((d, i) => tone([415, 523, 622], 'sawtooth', t + d, i === 3 ? 0.9 : 0.2, 0.18, 0.98)); };
+$('bells').onclick = () => { const t = actx().currentTime; [1319, 1319, 1319, 1319, 1319, 1319, 1319, 1568, 1047, 1175, 1319].forEach((f, i) => tone([f, f * 2.01], 'sine', t + [0,.2,.4,.8,1,1.2,1.6,1.8,2,2.2,2.4][i], 0.5, 0.12)); };
+$('hoho').onclick = () => { const t = actx().currentTime; [0, 0.35, 0.7].forEach(d => tone([110, 165], 'triangle', t + d, 0.3, 0.35, 0.8)); };
+
 // Settings
+$('ytkey').value = load('kq_ytkey', '');
+$('ytkey').onchange = () => { save('kq_ytkey', $('ytkey').value.trim()); toast('API raktas išsaugotas'); };
 $('fb').value = fb.map(v => 'https://youtu.be/' + v).join('\n');
 $('lim').value = limit;
 $('fade').value = fadeSec;
