@@ -107,15 +107,32 @@ const rid = () => Math.random().toString(36).slice(2, 12);
 // Connect to every relay at once: the music computer may only reach some of them
 const clients = [], seenRes = new Set();
 const anyOn = () => clients.some(c => c.connected);
+const NT = 'https://ntfy.sh/';
+let ntOk = false, ntSeen = 0;
 function send(o) {
-  const m = JSON.stringify({ ...o, gid, n: rid() });
-  let sent = false;
-  for (const c of clients) if (c.connected) { c.publish(T + '/in', m, { qos: 1 }); sent = true; }
-  return sent;
+  const n = rid();
+  for (const c of clients) if (c.connected) c.publish(T + '/in', JSON.stringify({ ...o, gid, n }), { qos: 1 });
+  // same message over plain HTTPS as well; the music computer ignores duplicates
+  fetch(NT + T + '-in', { method: 'POST', body: JSON.stringify({ ...o, gid, n, via: 'nt' }) }).catch(() => {});
+  return true;
 }
-function hostLive() { return Date.now() - lastTs < 60000; }
+function hostLive() { return Date.now() - lastTs < 60000 || Date.now() - ntSeen < 30 * 60000; }
+function onData(d) {
+  if (!d || typeof d !== 'object') return;
+  if (d.t === 'state') { if ((d.ts || 0) < lastTs) return; lastTs = d.ts || 0; render(d); liveSt(); }
+  if (d.t === 'res') {
+    if (d.n) { if (seenRes.has(d.n)) return; seenRes.add(d.n); }
+    clearTimeout(pend); msg(d.text, d.ok); $('add').disabled = false; if (d.ok) $('url').value = '';
+  }
+}
+function ntListen() {
+  const es = new EventSource(NT + T + '-st,' + T + '-r-' + gid + '/sse?since=1h');
+  es.onopen = () => { ntOk = true; liveSt(); };
+  es.onerror = () => { ntOk = false; liveSt(); };
+  es.onmessage = e => { try { const m = JSON.parse(e.data); if (m.event !== 'message') return; const d = JSON.parse(m.message); if (d.t === 'state') ntSeen = Date.now(); onData(d); } catch {} };
+}
 function liveSt() {
-  if (!anyOn()) return setSt('err', 'Jungiamasi…');
+  if (!anyOn() && !ntOk) return setSt('err', 'Jungiamasi…');
   setSt(hostLive() ? 'on' : 'err', hostLive() ? 'Prisijungta prie vakarėlio' : 'Muzikos kompiuteris dar neįjungtas');
 }
 function connect() {
@@ -123,15 +140,7 @@ function connect() {
   for (const b of BROKERS) {
     const c = mqtt.connect(b.url, { ...(b.opt || {}), clientId: 'kq-g-' + rid(), reconnectPeriod: 4000, connectTimeout: 10000 });
     c.on('connect', () => { c.subscribe([T + '/state', T + '/res/' + gid], { qos: 1 }); c.publish(T + '/in', JSON.stringify({ t: 'hello', gid, n: rid() })); liveSt(); });
-    c.on('message', (top, buf) => {
-      let d; try { d = JSON.parse(buf.toString()) } catch { return }
-      if (!d || typeof d !== 'object') return;
-      if (d.t === 'state') { if ((d.ts || 0) < lastTs) return; lastTs = d.ts || 0; render(d); liveSt(); }
-      if (d.t === 'res') {
-        if (d.n) { if (seenRes.has(d.n)) return; seenRes.add(d.n); }
-        clearTimeout(pend); msg(d.text, d.ok); $('add').disabled = false; if (d.ok) $('url').value = '';
-      }
-    });
+    c.on('message', (top, buf) => { let d; try { d = JSON.parse(buf.toString()) } catch { return } onData(d); });
     c.on('offline', liveSt); c.on('close', liveSt);
     clients.push(c);
   }
@@ -144,10 +153,10 @@ $('f').onsubmit = e => {
   if (!name) return msg('Įrašyk savo vardą', false);
   if (!url) return msg('Įklijuok YouTube nuorodą', false);
   ls.set('kq_name', name);
-  if (!send({ t: 'add', name, url })) return msg('Dar neprisijungta, palauk akimirką', false);
+  send({ t: 'add', name, url });
   $('add').disabled = true; msg('Siunčiama…', true);
   clearTimeout(pend);
-  pend = setTimeout(() => { $('add').disabled = false; msg('Muzikos kompiuteris neatsako. Ar jis įjungtas?', false); }, 8000);
+  pend = setTimeout(() => { $('add').disabled = false; msg('Muzikos kompiuteris neatsako. Ar jis įjungtas?', false); }, 15000);
 };
 $('paste').onclick = async () => {
   try { const t = await navigator.clipboard.readText(); if (t) $('url').value = t.trim(); }
@@ -158,7 +167,8 @@ $('q').onclick = e => {
   send({ t: 'vote', id: b.dataset.id });
 };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) for (const c of clients) if (!c.connected) c.reconnect(); });
-if (window.mqtt) connect(); else setSt('err', 'Nepavyko įkelti puslapio, atnaujink jį');
+try { ntListen(); } catch {}
+if (window.mqtt) connect();
 }
 </script>
 </body>

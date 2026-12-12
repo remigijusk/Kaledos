@@ -248,7 +248,26 @@ const clients = [];
 let bt = null;
 function broadcast() {
   clearTimeout(bt);
-  bt = setTimeout(() => { const s = JSON.stringify(state()); for (const c of clients) if (c.connected) c.publish(T + '/state', s, { qos: 1, retain: true }); }, 150);
+  bt = setTimeout(() => { const s = JSON.stringify(state()); for (const c of clients) if (c.connected) c.publish(T + '/state', s, { qos: 1, retain: true }); ntState(); }, 150);
+}
+// Second channel over plain HTTPS (ntfy.sh): works from any network, also where MQTT ports are blocked
+const NT = 'https://ntfy.sh/';
+let ntLast = '', ntT = null, ntAt = 0;
+function ntPost(topic, body) { fetch(NT + topic, { method: 'POST', body }).catch(() => {}); }
+function ntState() {
+  const st = state();
+  const small = { ...st, ts: 0, queue: st.queue.slice(0, 12).map(q => ({ ...q, title: String(q.title || '').slice(0, 70) })) };
+  const key = JSON.stringify(small);
+  if (key === ntLast) return;                       // only real changes: keep under ntfy limits
+  clearTimeout(ntT);
+  ntT = setTimeout(() => { ntLast = key; ntAt = Date.now(); small.ts = Date.now(); ntPost(T + '-st', JSON.stringify(small)); }, Math.max(0, 4000 - (Date.now() - ntAt)));
+}
+let ntOk = false;
+function ntListen() {
+  const es = new EventSource(NT + T + '-in/sse');
+  es.onopen = () => { ntOk = true; netStatus(); };
+  es.onerror = () => { ntOk = false; netStatus(); };
+  es.onmessage = e => { try { const m = JSON.parse(e.data); if (m.event === 'message') handle(JSON.parse(m.message)); } catch {} };
 }
 // Hidden "probe" player: reads song titles and expands playlists
 let probe = null, probeCb = null, probeOk;
@@ -598,7 +617,12 @@ function handle(msg) {
   if (!msg || typeof msg !== 'object') return;
   if (msg.n) { if (seen.has(msg.n)) return; seen.add(msg.n); }
   const gid = String(msg.gid || '').slice(0, 40);
-  const reply = (ok, text) => { if (gid) for (const c of clients) if (c.connected) c.publish(T + '/res/' + gid, JSON.stringify({ t: 'res', ok, text, n: msg.n })); };
+  const reply = (ok, text) => {
+    if (!gid) return;
+    const r = JSON.stringify({ t: 'res', ok, text, n: msg.n });
+    for (const c of clients) if (c.connected) c.publish(T + '/res/' + gid, r);
+    if (msg.via === 'nt' && /^[\w]{1,40}$/.test(gid)) ntPost(T + '-r-' + gid, r);
+  };
   if (msg.t === 'hello') { broadcast(); return; }
   if (msg.t === 'add') {
     const name = String(msg.name || 'Svečias').trim().slice(0, 30) || 'Svečias';
@@ -621,7 +645,7 @@ function handle(msg) {
   }
 }
 function netStatus() {
-  const on = clients.filter(c => c.connected).length;
+  const on = clients.filter(c => c.connected).length + (ntOk ? 1 : 0);
   $('dot').className = 'dot ' + (on ? 'on' : 'err');
   $('st').textContent = on ? 'Svečiai gali jungtis' : 'Jungiamasi prie interneto…';
 }
@@ -635,6 +659,7 @@ if (window.mqtt) {
   }
 } else { $('dot').className = 'dot err'; $('st').textContent = 'Nepavyko įkelti ryšio bibliotekos, atnaujink puslapį'; }
 setInterval(broadcast, 15000);
+try { ntListen(); } catch {}
 render();
 
 // Snow
