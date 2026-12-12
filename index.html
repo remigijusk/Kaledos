@@ -161,7 +161,11 @@ label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
 <script>
 {
 const T = 'kaledos-6496be7ff5';
-const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const BROKERS = [
+  { url: 'wss://broker.emqx.io:8084/mqtt' },
+  { url: 'wss://broker.hivemq.com:8884/mqtt' },
+  { url: 'wss://public.cloud.shiftr.io', opt: { username: 'public', password: 'public' } }  // port 443: works where Wi-Fi blocks other ports
+];
 const DEF_FB = ['yXQViqx6GMY','E8gmARGvPlI','nlR0MkrRklg','LUjn3RpkcKY','N8NcQzMQN_U','1qYz7rfgLWE','itPSkYPHvSA','bjQzJAKxTrE'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -622,8 +626,8 @@ function netStatus() {
   $('st').textContent = on ? 'Svečiai gali jungtis' : 'Jungiamasi prie interneto…';
 }
 if (window.mqtt) {
-  for (const url of BROKERS) {
-    const c = mqtt.connect(url, { clientId: 'kq-host-' + Math.random().toString(36).slice(2, 10), reconnectPeriod: 3000, connectTimeout: 10000 });
+  for (const b of BROKERS) {
+    const c = mqtt.connect(b.url, { ...(b.opt || {}), clientId: 'kq-host-' + Math.random().toString(36).slice(2, 10), reconnectPeriod: 3000, connectTimeout: 10000 });
     c.on('connect', () => { c.subscribe(T + '/in', { qos: 1 }); netStatus(); broadcast(); });
     c.on('message', (top, buf) => { try { handle(JSON.parse(buf.toString())) } catch {} });
     c.on('close', netStatus); c.on('offline', netStatus);

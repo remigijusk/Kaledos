@@ -70,7 +70,11 @@ li .m{color:var(--mut);font-size:14px}
 <script>
 {
 const T = 'kaledos-6496be7ff5';
-const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const BROKERS = [
+  { url: 'wss://broker.emqx.io:8084/mqtt' },
+  { url: 'wss://broker.hivemq.com:8884/mqtt' },
+  { url: 'wss://public.cloud.shiftr.io', opt: { username: 'public', password: 'public' } }  // port 443: works where Wi-Fi blocks other ports
+];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const okVid = v => /^[\w-]{11}$/.test(v || '');
@@ -78,7 +82,7 @@ const thumb = v => okVid(v) ? `<img class="th" loading="lazy" alt="" src="https:
 const ls = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch {} } };
 let gid = ls.get('kq_gid'); if (!gid) { gid = Math.random().toString(36).slice(2) + Date.now().toString(36); ls.set('kq_gid', gid); }
 $('nm').value = ls.get('kq_name') || '';
-let client = null, bi = 0, lastTs = 0, pend = null;
+let client = null, bi = (+ls.get('kq_bi') || 0) % 3, lastTs = 0, pend = null;
 
 function setSt(cls, t) { $('dot').className = 'dot ' + cls; $('st').textContent = t; }
 function msg(t, ok) { const m = $('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'bad'); }
@@ -108,9 +112,9 @@ function liveSt() {
 }
 function connect() {
   setSt('', 'Jungiamasi prie vakarėlio…');
-  const c = client = mqtt.connect(BROKERS[bi], { clientId: 'kq-g-' + rid(), reconnectPeriod: 3000, connectTimeout: 8000 });
+  const c = client = mqtt.connect(BROKERS[bi].url, { ...(BROKERS[bi].opt || {}), clientId: 'kq-g-' + rid(), reconnectPeriod: 3000, connectTimeout: 8000 });
   const fail = setTimeout(() => { if (!c.connected && client === c) { c.end(true); bi = (bi + 1) % BROKERS.length; connect(); } }, 10000);
-  c.on('connect', () => { clearTimeout(fail); c.subscribe([T + '/state', T + '/res/' + gid], { qos: 1 }); send({ t: 'hello' }); liveSt(); });
+  c.on('connect', () => { clearTimeout(fail); ls.set('kq_bi', String(bi)); c.subscribe([T + '/state', T + '/res/' + gid], { qos: 1 }); send({ t: 'hello' }); liveSt(); });
   c.on('message', (top, buf) => {
     let d; try { d = JSON.parse(buf.toString()) } catch { return }
     if (!d || typeof d !== 'object') return;
