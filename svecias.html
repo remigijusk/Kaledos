@@ -43,6 +43,7 @@ li .m{color:var(--mut);font-size:14px}
   <h1>🎄 Pridėk dainą į vakarėlį</h1>
   <p class="sub">Įklijuok YouTube nuorodą. Daugiausiai ❤ surinkusios dainos groja anksčiau.</p>
 
+  <div class="card" id="modeNote" style="display:none;color:var(--gold)"></div>
   <div class="card now"><span id="nowImg" class="th"></span><div><small>Dabar groja</small><b id="nowT">…</b><span id="nowBy"></span></div></div>
 
   <form class="card" id="f">
@@ -84,8 +85,11 @@ function msg(t, ok) { const m = $('msg'); m.textContent = t; m.className = 'msg 
 
 function render(s) {
   $('nowT').textContent = s.now ? (s.now.title || 'YouTube daina') : 'Dar niekas negroja';
-  $('nowBy').textContent = s.now ? (s.now.fallback ? '🎄 Atsarginis kalėdinis grojaraštis' : 'Pridėjo: ' + s.now.by) : '';
+  $('nowBy').textContent = s.now ? (s.now.fallback ? '🎄 Atsarginis grojaraštis' : s.now.by === 'DJ' ? '🎧 DJ pasirinkimas' : 'Pridėjo: ' + s.now.by) : '';
   $('nowImg').outerHTML = (s.now && okVid(s.now.vid) ? thumb(s.now.vid) : '<span class="th"></span>').replace('class="th"', 'id="nowImg" class="th"');
+  const mn = $('modeNote');
+  mn.style.display = s.mode && s.mode !== 'guests' ? '' : 'none';
+  mn.textContent = s.mode === 'dj' ? '🎧 Dabar DJ groja savo sąrašą. Tavo daina palauks eilėje.' : '🎄 Dabar groja atsarginis grojaraštis. Tavo daina palauks eilėje.';
   $('lim').textContent = '(iki ' + s.limit + ' tavo dainų vienu metu)';
   s.queue.forEach(it => { it.mine = it.g === gid; it.voted = (it.voters || []).includes(gid); it.votes = (it.voters || []).length; });
   $('q').innerHTML = s.queue.length ? s.queue.map((it, i) => `<li class="${it.mine ? 'mine' : ''}">

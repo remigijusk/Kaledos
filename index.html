@@ -55,6 +55,15 @@ li .b{display:flex;gap:4px}li .b button{padding:6px 10px;min-height:36px;backgro
 .r .rc{padding:0 10px;color:var(--mut);font-size:13px}
 .r .rb{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;padding:8px}.r .rb button{padding:6px 4px;min-height:38px;font-size:14px}
 .snote{color:var(--mut);font-size:14px;margin-top:8px}
+.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 14px}
+.modes button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 14px;text-align:left;border:2px solid transparent;background:var(--bg2)}
+.modes button b{font-size:18px}.modes button span{color:var(--mut);font-size:13px}
+.modes button.on{border-color:var(--gold);background:var(--card)}.modes button.on span{color:var(--gold)}
+.tabs{display:flex;gap:6px;margin:0 0 12px;flex-wrap:wrap}.tabs button{background:transparent;border:1px solid var(--line);min-height:40px;padding:6px 14px}.tabs button.on{background:var(--card);border-color:var(--gold)}
+.tab[hidden],.bar[hidden]{display:none}
+.lst{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:420px;overflow:auto}
+.lst li.cur{box-shadow:inset 3px 0 0 var(--gold)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.bar input{flex:1 1 240px;font:16px Fredoka,system-ui,sans-serif}
 .th{width:72px;aspect-ratio:16/9;border-radius:6px;object-fit:cover;background:#000;display:block}
 .hadd{display:flex;gap:8px;margin-bottom:12px}.hadd input{flex:1}
 #probeBox{position:fixed;left:-9999px;top:0;width:200px;height:120px;overflow:hidden}
@@ -95,10 +104,27 @@ label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
       <button id="bells">🔔 Varpeliai</button>
       <button id="hoho">🎅 Ho ho ho</button>
     </div>
+    <div class="modes" id="modes" role="group" aria-label="Iš kur groti kitą dainą">
+      <button data-m="dj"><b>🎧 DJ</b><span id="mDj"></span></button>
+      <button data-m="guests"><b>👥 Svečiai</b><span id="mG"></span></button>
+      <button data-m="fb"><b>🎄 Atsarginis</b><span id="mFb"></span></button>
+    </div>
     <div class="panel deckpanel">
-      <form class="sform" id="sF"><input id="sQ" placeholder="Ieškoti YouTube…" aria-label="Ieškoti YouTube" autocomplete="off"><button class="gold" id="sB">🔎 Ieškoti</button></form>
-      <div class="res" id="res"></div>
-      <div class="snote" id="snote">▶ Dabar: sujungia ir groja iškart · ⏭ Kita: groja po šios dainos · ＋ Eilė: į eilės galą.</div>
+      <div class="tabs" id="tabs"><button data-t="tS" class="on">🔎 Paieška</button><button data-t="tD">🎧 DJ sąrašas <span id="cDj"></span></button><button data-t="tF">🎄 Atsarginis <span id="cFb"></span></button></div>
+      <div class="tab" id="tS">
+        <form class="sform" id="sF"><input id="sQ" placeholder="Ieškoti YouTube arba įklijuoti dainos / grojaraščio nuorodą" aria-label="Ieškoti YouTube" autocomplete="off"><button class="gold" id="sB">🔎 Ieškoti</button></form>
+        <div class="bar" id="allBar" style="margin-top:10px" hidden><button class="gold" id="allDj">＋ Visas į DJ sąrašą</button><button id="allFb">🎄 Padaryti atsarginiu grojaraščiu</button></div>
+        <div class="res" id="res"></div>
+        <div class="snote" id="snote">▶ Dabar: sujungia ir groja iškart · ⏭ Kita: groja po šios dainos · ＋ DJ: į DJ sąrašo galą.</div>
+      </div>
+      <div class="tab" id="tD" hidden>
+        <div class="bar"><button id="djClr">Išvalyti DJ sąrašą</button></div>
+        <ol class="lst" id="djL"></ol>
+      </div>
+      <div class="tab" id="tF" hidden>
+        <form class="bar" id="fbF"><input id="fbU" placeholder="YouTube grojaraščio nuoroda (youtube.com/playlist?list=…)" aria-label="Atsarginio grojaraščio nuoroda"><button class="gold" id="fbB">Įkelti visą</button><button type="button" id="fbMix">🔀 Sumaišyti</button></form>
+        <ol class="lst" id="fbL"></ol>
+      </div>
     </div>
   </main>
   <aside class="side">
@@ -120,11 +146,8 @@ label{display:block;margin:12px 0 6px;color:var(--mut);font-size:15px}
         <input id="fade" type="number" min="0" max="20" value="8">
         <label for="ytkey">YouTube API raktas paieškai (neprivaloma, bet patikimiausia)</label>
         <input id="ytkey" placeholder="AIza…" autocomplete="off">
-        <label for="fb">Atsarginis grojaraštis, kai eilė tuščia (YouTube dainų arba grojaraščių nuorodos, po vieną eilutėje)</label>
-        <textarea id="fb" rows="7"></textarea>
         <div class="ctrls" style="margin-top:10px">
-          <button id="saveFb" class="gold">Išsaugoti</button>
-          <button id="clr">Išvalyti eilę</button>
+          <button id="clr">Išvalyti svečių eilę</button>
         </div>
       </details>
     </div>
@@ -150,6 +173,10 @@ let now = load('kq_now', null);            // {vid,title,by,fallback}
 let fb = load('kq_fb', DEF_FB);
 let fbi = load('kq_fbi', 0);
 let limit = load('kq_limit', 3);
+let mode = load('kq_mode', 'guests');      // dj | guests | fb
+let djq = load('kq_dj', []);               // {id,vid,title}
+let nextUp = load('kq_next', null);        // DJ's "Kita" pick: {vid,title}
+let titles = load('kq_titles', {});        // vid -> title cache
 let player = null, ready = false, started = false;
 const P = [null, null]; let cur = 0, nReady = 0, fadeSec = load('kq_fade', 8), fadeIv = null, fadeStart = 0, fading = false, vol = load('kq_vol', 100);
 
@@ -173,27 +200,44 @@ const thumb = v => okVid(v) ? `<img class="th" loading="lazy" alt="" src="https:
 function sorted() {
   return [...queue].sort((a, b) => (b.top || 0) - (a.top || 0) || b.votes.length - a.votes.length || a.ts - b.ts);
 }
-function persist() { save('kq_queue', queue); save('kq_now', now); save('kq_fbi', fbi); }
+function persist() { save('kq_queue', queue); save('kq_now', now); save('kq_fbi', fbi); save('kq_dj', djq); save('kq_next', nextUp); save('kq_mode', mode); }
+const rid = () => Math.random().toString(36).slice(2, 10);
+function setTitle(vid, t) { if (!t || titles[vid] === t) return; titles[vid] = t; save('kq_titles', titles); for (const x of [...queue, ...djq, nextUp || {}, now || {}]) if (x.vid === vid && !x.title) x.title = t; }
 
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('show'), 3500); }
 
 function render() {
   $('nowT').textContent = now ? (now.title || 'YouTube daina') : 'Dar niekas negroja';
-  $('nowBy').textContent = now ? (now.fallback ? '🎄 Atsarginis kalėdinis grojaraštis' : 'Pridėjo: ' + now.by) : '';
+  $('nowBy').textContent = now ? (now.fallback ? '🎄 Atsarginis grojaraštis' : now.by === 'DJ' ? '🎧 DJ pasirinkimas' : 'Pridėjo: ' + now.by) : '';
   const s = sorted();
-  const nx = s[0];
-  $('cue').innerHTML = nx ? `${thumb(nx.vid)}<div><small>Toliau groja</small><b>${esc(nx.title || 'YouTube daina')}</b><div class="m" style="color:var(--mut);font-size:14px">${esc(nx.by)}</div></div>`
-    : `<span class="th"></span><div><small>Toliau groja</small><b>Atsarginis kalėdinis grojaraštis</b></div>`;
+  const pl = plan(), nx = pl && pl.it;
+  $('cue').innerHTML = nx ? `${thumb(nx.vid)}<div><small>Toliau groja · ${SRC[nx.src]}</small><b>${esc(nx.title || 'YouTube daina')}</b><div class="m" style="color:var(--mut);font-size:14px">${esc(nx.by)}</div></div>`
+    : `<span class="th"></span><div><small>Toliau groja</small><b>Nieko nėra. Pridėk dainų.</b></div>`;
+  for (const b of $('modes').children) b.classList.toggle('on', b.dataset.m === mode);
+  $('mDj').textContent = djq.length ? djq.length + ' dainų sąraše' : 'sąrašas tuščias';
+  $('mG').textContent = s.length ? s.length + ' dainų eilėje' : 'eilė tuščia';
+  $('mFb').textContent = fb.length ? fb.length + ' dainų' : 'tuščias';
+  $('cDj').textContent = djq.length ? '(' + djq.length + ')' : '';
+  $('cFb').textContent = fb.length ? '(' + fb.length + ')' : '';
+  $('djL').innerHTML = djq.length ? djq.map((it, i) => `<li data-id="${esc(it.id)}"><span class="n">${i + 1}</span>${thumb(it.vid)}
+      <div><div class="tt">${esc(it.title || titles[it.vid] || 'YouTube daina')}</div></div>
+      <div class="b"><button data-a="now" title="Groti dabar">▶</button><button data-a="up" title="Aukštyn">⬆</button><button data-a="del" title="Pašalinti">✕</button></div></li>`).join('')
+    : '<div class="empty">Tuščia. Paieškoje spausk „＋ DJ“ arba įklijuok grojaraštį.</div>';
+  const fN = Math.min(fb.length, 60);
+  $('fbL').innerHTML = fb.length ? Array.from({ length: fN }, (_, k) => { const i = (fbi + k) % fb.length, v = fb[i];
+      return `<li data-i="${i}" class="${k === 0 ? 'cur' : ''}"><span class="n">${k + 1}</span>${thumb(v)}<div><div class="tt">${esc(titles[v] || 'YouTube daina')}</div></div>
+      <div class="b"><button data-a="now" title="Groti dabar">▶</button></div></li>`; }).join('') + (fb.length > fN ? `<div class="empty">ir dar ${fb.length - fN}…</div>` : '')
+    : '<div class="empty">Įklijuok YouTube grojaraščio nuorodą viršuje.</div>';
   $('cnt').textContent = s.length ? '(' + s.length + ')' : '';
   $('q').innerHTML = s.length ? s.map((it, i) => `<li data-id="${esc(it.id)}">
       <span class="n">${i + 1}</span>${thumb(it.vid)}
       <div><div class="tt">${esc(it.title || 'YouTube daina')}</div><div class="m">${esc(it.by)} · ❤ ${it.votes.length}${it.top ? ' · 📌' : ''}</div></div>
       <div class="b"><button data-a="top" title="Į viršų">⬆</button><button data-a="del" title="Pašalinti">✕</button></div></li>`).join('')
-    : '<div class="empty">Eilė tuščia. Groja atsarginis kalėdinis grojaraštis.</div>';
+    : '<div class="empty">Svečių eilė tuščia.</div>';
   broadcast();
 }
 function state() {
-  return { t: 'state', ts: Date.now(), limit, now: now && { vid: now.vid, title: now.title, by: now.by, fallback: !!now.fallback },
+  return { t: 'state', ts: Date.now(), limit, mode, now: now && { vid: now.vid, title: now.title, by: now.by, fallback: !!now.fallback },
     queue: sorted().map(it => ({ id: it.id, vid: it.vid, title: it.title, by: it.by, g: it.gid, voters: it.votes })) };
 }
 const clients = [];
@@ -231,13 +275,14 @@ function probeList(list) {
 }
 async function fetchTitle(it) {
   if (it.title) return;
+  if (titles[it.vid]) { it.title = titles[it.vid]; render(); return; }
   try {
     const r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + it.vid));
     const j = await r.json();
-    if (j && j.title) { it.title = j.title; persist(); render(); return; }
+    if (j && j.title) { it.title = j.title; setTitle(it.vid, j.title); persist(); render(); return; }
   } catch {}
   const t = await probeTitle(it.vid).catch(() => '');
-  if (t) { it.title = t; persist(); render(); }
+  if (t) { it.title = t; setTitle(it.vid, t); persist(); render(); }
 }
 async function fetchTitles(items) { for (const it of items) await fetchTitle(it); }
 async function resolveVids(url) {
@@ -261,16 +306,24 @@ function addVids(vids, name, gid, max) {
   return added.length;
 }
 
+const SRC = { dj: '🎧 DJ', guests: '👥 Svečiai', fb: '🎄 Atsarginis' };
+function fbItem(i) { const vid = fb[i % fb.length]; return { vid, title: titles[vid] || '', by: '', fallback: true, src: 'fb' }; }
+// Order: DJ's "Kita" pick, then the chosen source; DJ falls back to guests, both fall back to the backup playlist
+function plan() {
+  if (nextUp) return { kind: 'next', it: { vid: nextUp.vid, title: nextUp.title || titles[nextUp.vid] || '', by: 'DJ', fallback: false, src: 'dj' } };
+  const g = sorted()[0];
+  if (mode === 'dj' && djq.length) return { kind: 'dj', it: { vid: djq[0].vid, title: djq[0].title || titles[djq[0].vid] || '', by: 'DJ', fallback: false, src: 'dj' } };
+  if (mode !== 'fb' && g) return { kind: 'guest', g, it: { vid: g.vid, title: g.title, by: g.by, fallback: false, src: 'guests' } };
+  if (fb.length) return { kind: 'fb', it: fbItem(fbi) };
+  return null;
+}
 function pickNext() {
-  const s = sorted();
-  if (s.length) {
-    const it = s[0];
-    queue = queue.filter(x => x.id !== it.id);
-    return { vid: it.vid, title: it.title, by: it.by, fallback: false };
-  }
-  if (!fb.length) return null;
-  const vid = fb[fbi % fb.length]; fbi = (fbi + 1) % fb.length;
-  return { vid, title: '', by: '', fallback: true };
+  const p = plan(); if (!p) return null;
+  if (p.kind === 'next') nextUp = null;
+  if (p.kind === 'dj') djq.shift();
+  if (p.kind === 'guest') queue = queue.filter(x => x.id !== p.g.id);
+  if (p.kind === 'fb') fbi = (fbi + 1) % fb.length;
+  return p.it;
 }
 function show(i) { $('deckA').classList.toggle('off', i !== 0); $('deckB').classList.toggle('off', i !== 1); }
 function stopFade() {
@@ -330,7 +383,7 @@ function mkPlayer(i) {
         if (e.data === YT.PlayerState.ENDED) playNext(false);
         if (e.data === YT.PlayerState.PLAYING && now) {
           const t = P[i].getVideoData && P[i].getVideoData().title;
-          if (t && t !== now.title) { now.title = t; persist(); render(); }
+          if (t && t !== now.title) { now.title = t; setTitle(now.vid, t); persist(); render(); }
         }
       },
       onError: () => { if (i !== cur) return; toast('Šios dainos negalima groti čia, praleidžiu'); setTimeout(() => playNext(false), 1200); }
@@ -406,9 +459,17 @@ $('sF').onsubmit = async e => {
   e.preventDefault();
   const q = $('sQ').value.trim(); if (!q) return;
   const v = parseVid(q), l = parseList(q);
-  if (v || l) { const vids = await resolveVids(q); results = vids.map(vid => ({ vid, title: '', ch: '' })); drawRes(); return; }
+  if (v || l) {
+    $('snote').textContent = 'Skaitoma…';
+    const vids = l ? await probeList(l).catch(() => []) : [v];
+    results = vids.map(vid => ({ vid, title: titles[vid] || '', ch: '' })); results.fromList = !!l && vids.length > 1;
+    drawRes(); $('snote').textContent = vids.length ? (results.fromList ? 'Grojaraštyje rasta dainų: ' + vids.length : '') : 'Nepavyko perskaityti nuorodos.';
+    const rs = results;
+    fetchTitles(rs.slice(0, 30)).then(() => { if (results === rs) drawRes(); });
+    return;
+  }
   $('sB').disabled = true; $('snote').textContent = 'Ieškoma…';
-  try { results = await ytSearch(q); drawRes(); $('snote').textContent = results.length ? '▶ Dabar: sujungia ir groja iškart · ⏭ Kita: groja po šios dainos · ＋ Eilė: į eilės galą.' : 'Nieko nerasta.'; }
+  try { results = await ytSearch(q); results.forEach(r => setTitle(r.vid, r.title)); drawRes(); $('snote').textContent = results.length ? '▶ Dabar: sujungia ir groja iškart · ⏭ Kita: groja po šios dainos · ＋ DJ: į DJ sąrašo galą.' : 'Nieko nerasta.'; }
   catch (err) {
     results = []; drawRes();
     $('snote').textContent = err.message === 'nokey'
@@ -418,29 +479,74 @@ $('sF').onsubmit = async e => {
   $('sB').disabled = false;
 };
 function drawRes() {
+  $('allBar').hidden = !(results.length > 1 && results.fromList);
   $('res').innerHTML = results.map((r, i) => `<div class="r" data-i="${i}"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${r.vid}/mqdefault.jpg">
-    <div class="rt">${esc(r.title || 'YouTube daina')}</div><div class="rc">${esc(r.ch)}</div>
-    <div class="rb"><button data-a="now" class="red">▶ Dabar</button><button data-a="next" class="gold">⏭ Kita</button><button data-a="q">＋ Eilė</button></div></div>`).join('');
+    <div class="rt">${esc(r.title || titles[r.vid] || 'YouTube daina')}</div><div class="rc">${esc(r.ch)}</div>
+    <div class="rb"><button data-a="now" class="red">▶ Dabar</button><button data-a="next" class="gold">⏭ Kita</button><button data-a="dj">＋ DJ</button></div></div>`).join('');
 }
-function djItem(r) {
-  let it = queue.find(x => x.vid === r.vid);
-  if (!it) {
-    it = { id: Math.random().toString(36).slice(2, 10), vid: r.vid, title: r.title || '', by: 'DJ', gid: 'dj', ts: Date.now(), votes: [] };
-    queue.push(it); fetchTitle(it);
-  }
-  return it;
+function playNow(vid, title) {
+  if (!started) return toast('Pirma spausk „Pradėti vakarėlį“');
+  nextUp = { vid, title: title || titles[vid] || '' }; persist(); playNext(true);
+}
+function addDj(list) {
+  const added = [];
+  for (const r of list) { if (djq.some(x => x.vid === r.vid)) continue; const it = { id: rid(), vid: r.vid, title: r.title || titles[r.vid] || '' }; djq.push(it); added.push(it); }
+  persist(); render(); fetchTitles(added.slice(0, 40));
+  return added.length;
+}
+function setFb(vids) {
+  if (!vids.length) return toast('Neradau nė vienos dainos');
+  fb = [...new Set(vids)]; fbi = 0; save('kq_fb', fb); save('kq_fbi', 0); persist(); render();
+  fetchTitles(fb.slice(0, 30).map(vid => ({ vid, title: titles[vid] || '' })));
+  toast('🎄 Atsarginis grojaraštis: ' + fb.length + ' dainų');
 }
 $('res').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const r = results[+b.closest('.r').dataset.i]; if (!r) return;
-  if (now && now.vid === r.vid && b.dataset.a !== 'q') return toast('Ši daina jau groja');
-  const it = djItem(r);
-  if (b.dataset.a === 'q') { persist(); render(); return toast('Pridėta į eilę'); }
-  it.top = Date.now(); persist(); render();
-  if (b.dataset.a === 'next') return toast('⏭ Kita daina: ' + (it.title || 'pasirinkta'));
-  if (!started) return toast('Pirma spausk „Pradėti vakarėlį“');
-  playNext(true);
+  if (r.title) setTitle(r.vid, r.title);
+  if (b.dataset.a === 'dj') { const n = addDj([r]); return toast(n ? 'Pridėta į DJ sąrašą' : 'Jau yra DJ sąraše'); }
+  if (now && now.vid === r.vid) return toast('Ši daina jau groja');
+  if (b.dataset.a === 'next') { nextUp = { vid: r.vid, title: r.title || '' }; persist(); render(); return toast('⏭ Groja po šios dainos'); }
+  playNow(r.vid, r.title);
 };
+$('allDj').onclick = () => toast('Į DJ sąrašą pridėta: ' + addDj(results));
+$('allFb').onclick = () => setFb(results.map(r => r.vid));
+$('modes').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  mode = b.dataset.m; persist(); render();
+  toast('Kita daina bus iš: ' + SRC[mode] + '. Spausk „Kita daina“, jei nori perjungti iškart.');
+};
+$('tabs').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  for (const x of $('tabs').children) { x.classList.toggle('on', x === b); $(x.dataset.t).hidden = x !== b; }
+};
+$('djL').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = b.closest('li').dataset.id, i = djq.findIndex(x => x.id === id); if (i < 0) return;
+  const it = djq[i];
+  if (b.dataset.a === 'del') djq.splice(i, 1);
+  if (b.dataset.a === 'up' && i > 0) { djq.splice(i, 1); djq.splice(i - 1, 0, it); }
+  if (b.dataset.a === 'now') { if (!started) return toast('Pirma spausk „Pradėti vakarėlį“'); djq.splice(i, 1); persist(); return playNow(it.vid, it.title); }
+  persist(); render();
+};
+$('djClr').onclick = () => { djq = []; persist(); render(); };
+$('fbL').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const i = +b.closest('li').dataset.i; if (!(i >= 0 && i < fb.length)) return;
+  if (!started) return toast('Pirma spausk „Pradėti vakarėlį“');
+  fbi = (i + 1) % fb.length; persist(); playNow(fb[i]);
+};
+$('fbF').onsubmit = async e => {
+  e.preventDefault();
+  const u = $('fbU').value.trim(); if (!u) return;
+  $('fbB').disabled = true; toast('Skaitomas grojaraštis…');
+  const l = parseList(u);
+  const vids = l ? await probeList(l).catch(() => []) : await resolveVids(u);
+  $('fbB').disabled = false;
+  if (vids.length) $('fbU').value = '';
+  setFb(vids);
+};
+$('fbMix').onclick = () => { for (let i = fb.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [fb[i], fb[j]] = [fb[j], fb[i]]; } fbi = 0; save('kq_fb', fb); persist(); render(); toast('🔀 Sumaišyta'); };
 
 // Mixer
 $('vol').value = vol;
@@ -460,21 +566,10 @@ $('hoho').onclick = () => { const t = actx().currentTime; [0, 0.35, 0.7].forEach
 // Settings
 $('ytkey').value = load('kq_ytkey', '');
 $('ytkey').onchange = () => { save('kq_ytkey', $('ytkey').value.trim()); toast('API raktas išsaugotas'); };
-$('fb').value = fb.map(v => 'https://youtu.be/' + v).join('\n');
 $('lim').value = limit;
 $('fade').value = fadeSec;
 $('fade').onchange = () => { fadeSec = Math.max(0, Math.min(20, Math.round(+$('fade').value) || 0)); $('fade').value = fadeSec; save('kq_fade', fadeSec); };
 $('lim').onchange = () => { limit = Math.max(1, Math.min(20, +$('lim').value || 3)); save('kq_limit', limit); broadcast(); };
-$('saveFb').onclick = async () => {
-  $('saveFb').disabled = true; toast('Skaitomas grojaraštis…');
-  const list = [];
-  for (const line of $('fb').value.split(/\s+/).filter(Boolean)) for (const v of await resolveVids(line)) if (!list.includes(v)) list.push(v);
-  $('saveFb').disabled = false;
-  if (!list.length) return toast('Neradau nė vienos dainos');
-  fb = list; fbi = 0; save('kq_fb', fb); save('kq_fbi', 0);
-  $('fb').value = fb.map(v => 'https://youtu.be/' + v).join('\n');
-  toast('Atsarginis grojaraštis išsaugotas (' + list.length + ' dainų)');
-};
 $('haddF').onsubmit = async e => {
   e.preventDefault();
   const url = $('hadd').value.trim(); if (!url) return;
