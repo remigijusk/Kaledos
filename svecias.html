@@ -82,7 +82,7 @@ const thumb = v => okVid(v) ? `<img class="th" loading="lazy" alt="" src="https:
 const ls = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch {} } };
 let gid = ls.get('kq_gid'); if (!gid) { gid = Math.random().toString(36).slice(2) + Date.now().toString(36); ls.set('kq_gid', gid); }
 $('nm').value = ls.get('kq_name') || '';
-let client = null, bi = (+ls.get('kq_bi') || 0) % 3, lastTs = 0, pend = null;
+let lastTs = 0, pend = null;
 
 function setSt(cls, t) { $('dot').className = 'dot ' + cls; $('st').textContent = t; }
 function msg(t, ok) { const m = $('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'bad'); }
@@ -104,24 +104,37 @@ function render(s) {
 }
 
 const rid = () => Math.random().toString(36).slice(2, 12);
-function send(o) { if (client && client.connected) { client.publish(T + '/in', JSON.stringify({ ...o, gid, n: rid() }), { qos: 1 }); return true; } return false; }
+// Connect to every relay at once: the music computer may only reach some of them
+const clients = [], seenRes = new Set();
+const anyOn = () => clients.some(c => c.connected);
+function send(o) {
+  const m = JSON.stringify({ ...o, gid, n: rid() });
+  let sent = false;
+  for (const c of clients) if (c.connected) { c.publish(T + '/in', m, { qos: 1 }); sent = true; }
+  return sent;
+}
 function hostLive() { return Date.now() - lastTs < 60000; }
 function liveSt() {
-  if (!client || !client.connected) return setSt('err', 'Jungiamasi…');
+  if (!anyOn()) return setSt('err', 'Jungiamasi…');
   setSt(hostLive() ? 'on' : 'err', hostLive() ? 'Prisijungta prie vakarėlio' : 'Muzikos kompiuteris dar neįjungtas');
 }
 function connect() {
   setSt('', 'Jungiamasi prie vakarėlio…');
-  const c = client = mqtt.connect(BROKERS[bi].url, { ...(BROKERS[bi].opt || {}), clientId: 'kq-g-' + rid(), reconnectPeriod: 3000, connectTimeout: 8000 });
-  const fail = setTimeout(() => { if (!c.connected && client === c) { c.end(true); bi = (bi + 1) % BROKERS.length; connect(); } }, 10000);
-  c.on('connect', () => { clearTimeout(fail); ls.set('kq_bi', String(bi)); c.subscribe([T + '/state', T + '/res/' + gid], { qos: 1 }); send({ t: 'hello' }); liveSt(); });
-  c.on('message', (top, buf) => {
-    let d; try { d = JSON.parse(buf.toString()) } catch { return }
-    if (!d || typeof d !== 'object') return;
-    if (d.t === 'state') { lastTs = d.ts || 0; render(d); liveSt(); }
-    if (d.t === 'res') { clearTimeout(pend); msg(d.text, d.ok); $('add').disabled = false; if (d.ok) $('url').value = ''; }
-  });
-  c.on('offline', liveSt); c.on('close', liveSt);
+  for (const b of BROKERS) {
+    const c = mqtt.connect(b.url, { ...(b.opt || {}), clientId: 'kq-g-' + rid(), reconnectPeriod: 4000, connectTimeout: 10000 });
+    c.on('connect', () => { c.subscribe([T + '/state', T + '/res/' + gid], { qos: 1 }); c.publish(T + '/in', JSON.stringify({ t: 'hello', gid, n: rid() })); liveSt(); });
+    c.on('message', (top, buf) => {
+      let d; try { d = JSON.parse(buf.toString()) } catch { return }
+      if (!d || typeof d !== 'object') return;
+      if (d.t === 'state') { if ((d.ts || 0) < lastTs) return; lastTs = d.ts || 0; render(d); liveSt(); }
+      if (d.t === 'res') {
+        if (d.n) { if (seenRes.has(d.n)) return; seenRes.add(d.n); }
+        clearTimeout(pend); msg(d.text, d.ok); $('add').disabled = false; if (d.ok) $('url').value = '';
+      }
+    });
+    c.on('offline', liveSt); c.on('close', liveSt);
+    clients.push(c);
+  }
 }
 setInterval(liveSt, 10000);
 
@@ -144,7 +157,7 @@ $('q').onclick = e => {
   const b = e.target.closest('button.v'); if (!b) return;
   send({ t: 'vote', id: b.dataset.id });
 };
-document.addEventListener('visibilitychange', () => { if (!document.hidden && client && !client.connected) client.reconnect(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) for (const c of clients) if (!c.connected) c.reconnect(); });
 if (window.mqtt) connect(); else setSt('err', 'Nepavyko įkelti puslapio, atnaujink jį');
 }
 </script>
